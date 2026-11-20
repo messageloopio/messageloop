@@ -10,3 +10,9 @@ export type {
   GapNotice,
 } from "./types";
 export { MessageLoopClient } from "./client";
+export {
+  DisconnectError,
+  DISCONNECT_INVALID_TOKEN,
+  DISCONNECT_FORCE_NO_RECONNECT,
+  DISCONNECT_UNSUPPORTED_VERSION,
+} from "./disconnect";

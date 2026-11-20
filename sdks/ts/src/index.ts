@@ -1,6 +1,12 @@
 // Main exports
 export { MessageLoopClient } from "./client";
 export type { ClientOptions, ClientOption } from "./client";
+export {
+  DisconnectError,
+  DISCONNECT_INVALID_TOKEN,
+  DISCONNECT_FORCE_NO_RECONNECT,
+  DISCONNECT_UNSUPPORTED_VERSION,
+} from "./client/disconnect";
 export type {
   IClient,
   ConnectionState,

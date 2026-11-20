@@ -241,6 +241,13 @@ type client struct {
 	newTransport func() (transport, error)
 	// connectTimeout overrides the default connect timeout when non-zero (tests).
 	connectTimeout time.Duration
+
+	// lastDisconnect is the most recent server-signalled disconnect, from a
+	// WebSocket close frame or a DISCONNECT_ERROR envelope. It is the only
+	// place the numeric code survives the read loop, so the reconnect policy
+	// (3503 do-not-reconnect, 3514 upgrade required, 3500 resume rejected)
+	// can read it. Guarded by mu.
+	lastDisconnect *DisconnectError
 }
 
 // Dial creates a new WebSocket client connecting to the specified URL.
@@ -560,6 +567,13 @@ func (c *client) receiveLoop(trans transport, gen uint64) {
 				if !current {
 					return
 				}
+				// The transport surfaces a WebSocket close frame as a typed
+				// DisconnectError; record it so the reconnect policy can read
+				// the code (3503/3514 are terminal).
+				var dis *DisconnectError
+				if errors.As(err, &dis) {
+					c.rememberDisconnect(dis)
+				}
 				isConnError := !c.connected.Load()
 				c.handleError(fmt.Errorf("receive error: %w", err), isConnError)
 				c.connected.Store(false)
@@ -602,6 +616,7 @@ func (c *client) handleMessage(msg *clientpb.OutboundMessage, gen uint64) {
 				// numeric disconnect code in the error envelope metadata, and
 				// the typed error keeps this path aligned with the WebSocket
 				// close-frame path.
+				c.rememberDisconnect(dis)
 				c.handleError(dis, !c.connected.Load())
 			} else {
 				err := fmt.Errorf("server error: %s (code: %s)", env.Error.GetMessage(), env.Error.GetCode())
@@ -691,6 +706,9 @@ func (c *client) handleConnected(connected *clientpb.Connected, gen uint64) {
 
 	c.sessionID = connected.GetSessionId()
 	c.epoch = connected.GetStreamEpoch()
+	// A live connection is the new baseline: a disconnect verdict from the
+	// previous connection must not decide the next reconnection episode.
+	c.lastDisconnect = nil
 
 	// Signal that the connection is established. Closing the channel under
 	// the same lock as Close() serializes the two: Close() closes and nils
@@ -2116,6 +2134,36 @@ func (c *client) IsConnected() bool {
 	return c.connected.Load()
 }
 
+// rememberDisconnect records the latest server-signalled disconnect so the
+// reconnect policy can read its code. Only the most recent one matters: it is
+// the reason the current connection ended.
+func (c *client) rememberDisconnect(dis *DisconnectError) {
+	if dis == nil {
+		return
+	}
+	c.mu.Lock()
+	c.lastDisconnect = dis
+	c.mu.Unlock()
+}
+
+// lastServerDisconnect returns the most recent recorded disconnect, nil when
+// the connection ended without one (network loss, local close).
+func (c *client) lastServerDisconnect() *DisconnectError {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.lastDisconnect
+}
+
+// dropResumeSession forgets the session ID so the next Connect asks for a
+// fresh session instead of resuming one the server has already refused
+// (3500). Subscriptions are re-sent either way, so the client keeps its
+// local view while the server starts clean.
+func (c *client) dropResumeSession() {
+	c.mu.Lock()
+	c.sessionID = ""
+	c.mu.Unlock()
+}
+
 // reconnectLoop attempts to reconnect with exponential backoff.
 func (c *client) reconnectLoop() {
 	if !c.reconnecting.CompareAndSwap(false, true) {
@@ -2134,6 +2182,16 @@ func (c *client) reconnectLoop() {
 	for attempt := 1; ; attempt++ {
 		if c.closed.Load() {
 			c.reconnecting.Store(false)
+			return
+		}
+		// Terminal disconnects (3503 do-not-reconnect, 3514 upgrade required)
+		// end the loop instead of burning every attempt against a server that
+		// already gave its final answer. The verdict can arrive during an
+		// attempt (the resume Connect is rejected), so the check runs at the
+		// top of every iteration.
+		if dis := c.lastServerDisconnect(); dis.Terminal() {
+			c.reconnecting.Store(false)
+			c.reportTerminalDisconnect(dis, attempt-1)
 			return
 		}
 		if c.opts.ReconnectMaxAttempts > 0 && attempt > c.opts.ReconnectMaxAttempts {
@@ -2163,6 +2221,13 @@ func (c *client) reconnectLoop() {
 		}
 
 		if err := c.reconnect(); err != nil {
+			// A refused resume (3500, e.g. another user's or another
+			// namespace's session) cannot succeed by presenting the same
+			// session ID again: degrade the next attempt to a fresh session
+			// instead of retrying a permanently rejected resume.
+			if dis := c.lastServerDisconnect(); dis.RejectsResume() {
+				c.dropResumeSession()
+			}
 			if errorHandler != nil {
 				errorHandler(fmt.Errorf("reconnect attempt %d failed: %w", attempt, err))
 			}
@@ -2174,6 +2239,20 @@ func (c *client) reconnectLoop() {
 		}
 		return // reconnect succeeded, handleConnected will clear reconnecting flag
 	}
+}
+
+// reportTerminalDisconnect surfaces a terminal disconnect to the error
+// handler after the loop stops. It reports the DisconnectError itself (not a
+// wrapper) so callers can inspect the code, matching what OnError receives
+// from the read loop.
+func (c *client) reportTerminalDisconnect(dis *DisconnectError, attempts int) {
+	c.handlerMu.RLock()
+	handler := c.errorHandler
+	c.handlerMu.RUnlock()
+	if handler == nil {
+		return
+	}
+	handler(fmt.Errorf("reconnect aborted after %d attempt(s): %w", attempts, dis))
 }
 
 // reconnect creates a new transport and sends a Connect with session resumption.

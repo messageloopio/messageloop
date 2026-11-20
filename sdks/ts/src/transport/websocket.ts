@@ -1,6 +1,7 @@
 import type { OutboundMessage } from "../proto/messageloop/client/v2/service_pb";
 import type { Transport } from "./transport";
 import type { Codec } from "./codec/codec";
+import { DisconnectError } from "../client/disconnect";
 
 // WebSocket.readyState constants, defined locally so no global WebSocket is
 // required (Node < 21 has no global WebSocket).
@@ -31,9 +32,15 @@ export class WebSocketTransport implements Transport {
   private isSending = false;
   private messageListeners: Array<(msg: OutboundMessage) => void> = [];
   private errorListeners: Array<(err: Error) => void> = [];
-  private closeListeners: Array<(code?: number) => void> = [];
+  private closeListeners: Array<(code?: number, disconnect?: DisconnectError) => void> = [];
   private _connected = false;
   private codec: Codec;
+  /**
+   * The disconnect that closed the socket, when the server supplied a code.
+   * The receive iterator rejects with it so the code and reason survive all
+   * the way to the client's reconnect policy.
+   */
+  private lastDisconnect: DisconnectError | null = null;
 
   /**
    * Create a WebSocket transport.
@@ -85,7 +92,18 @@ export class WebSocketTransport implements Transport {
       for (const item of pending) {
         item.reject(new Error("WebSocket is not connected"));
       }
-      this.closeListeners.forEach((listener) => listener(event?.code));
+      // Keep the server's verdict (code + reason): a close frame is the only
+      // place a WebSocket server can explain why it hung up, and the client's
+      // reconnect policy needs the code. 1000/1005 are local or synthetic
+      // closes, not a server instruction, so they are not recorded as one.
+      const code = typeof event?.code === "number" ? event.code : 0;
+      const reason = typeof event?.reason === "string" ? event.reason : "";
+      const dis =
+        code >= 3000 ? new DisconnectError(code, reason) : null;
+      this.lastDisconnect = dis;
+      this.closeListeners.forEach((listener) =>
+        listener(dis ? dis.code : code || undefined, dis ?? undefined)
+      );
     };
 
     // Set up open handler (for sockets that are still connecting)
@@ -202,6 +220,10 @@ export class WebSocketTransport implements Transport {
     let resolver: ((result: IteratorResult<OutboundMessage>) => void) | null = null;
     let error: Error | null = null;
     let closed = false;
+    // The server's disconnect verdict for this socket, when it supplied one:
+    // surfaced instead of the generic "Connection closed" so callers can read
+    // the numeric code and the reason.
+    let closeDisconnect: DisconnectError | null = null;
 
     const pushMessage = (msg: OutboundMessage) => {
       if (resolver) {
@@ -222,8 +244,14 @@ export class WebSocketTransport implements Transport {
       }
     };
 
-    const closeHandler = () => {
+    const closeHandler = (code?: number, dis?: DisconnectError) => {
       closed = true;
+      if (dis) {
+        closeDisconnect = dis;
+      } else if (typeof code === "number") {
+        // A listener ordering artefact: fall back to the transport's record.
+        closeDisconnect = this.lastDisconnect;
+      }
       if (resolver) {
         const r = resolver;
         resolver = null;
@@ -247,13 +275,13 @@ export class WebSocketTransport implements Transport {
           throw error;
         }
         if (closed || !this._connected) {
-          throw new Error("Connection closed");
+          throw closeDisconnect ?? new Error("Connection closed");
         }
         const result = await new Promise<IteratorResult<OutboundMessage>>((resolve) => {
           resolver = resolve;
         });
         if (result.done) {
-          throw error ?? new Error("Connection closed");
+          throw error ?? closeDisconnect ?? new Error("Connection closed");
         }
         yield result.value;
       }
@@ -319,8 +347,12 @@ export class WebSocketTransport implements Transport {
 
   /**
    * Add a listener for when the transport closes. Returns a disposer.
+   *
+   * The first argument stays the numeric close code for backward
+   * compatibility; the second carries the structured disconnect (code +
+   * reason) when the server supplied one.
    */
-  onClose(listener: (code?: number) => void): () => void {
+  onClose(listener: (code?: number, disconnect?: DisconnectError) => void): () => void {
     this.closeListeners.push(listener);
     return () => {
       const idx = this.closeListeners.indexOf(listener);

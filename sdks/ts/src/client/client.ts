@@ -16,6 +16,7 @@ import type {
 } from "./types";
 
 import { WebSocketTransport } from "../transport/websocket";
+import { DisconnectError } from "./disconnect";
 import { jsonCodec, protobufCodec } from "../transport/codec";
 import {
   createConnectMessage,
@@ -161,6 +162,12 @@ export class MessageLoopClient implements IClient {
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private isReconnecting = false;
+  /**
+   * The most recent server-signalled disconnect. Its code decides whether a
+   * reconnection is allowed at all (3503/3514 are terminal) and whether the
+   * session id is still resumable (3500 says it is not).
+   */
+  private lastDisconnect: DisconnectError | null = null;
 
   // Session resumption state
   private epoch: string = "";
@@ -281,6 +288,10 @@ export class MessageLoopClient implements IClient {
           settle(() => reject(err))();
         } else if (this.isConnectedFlag) {
           settle(() => resolve())();
+        } else if (this.lastDisconnect?.terminal || this.lastDisconnect?.rejectsResume) {
+          // The server ended the handshake with a verdict: fail fast instead
+          // of polling until the connect timeout expires.
+          settle(() => reject(this.lastDisconnect as DisconnectError))();
         } else if (this.isClosedFlag) {
           settle(() => reject(new Error("Connection closed")))();
         } else {
@@ -306,6 +317,9 @@ export class MessageLoopClient implements IClient {
         this.isConnectedFlag = true;
         this.reconnectAttempts = 0;
         this.isReconnecting = false;
+        // A live connection is the new baseline: a verdict from the previous
+        // connection must not decide the next reconnection episode.
+        this.lastDisconnect = null;
         this.connectWaitReject = null;
         this.connectError = null;
 
@@ -795,6 +809,11 @@ export class MessageLoopClient implements IClient {
    * Handle an error.
    */
   private handleError(err: Error): void {
+    // Record the server's verdict before anything else: the reconnect policy
+    // reads it, and the transport surfaces it as a DisconnectError.
+    if (err instanceof DisconnectError) {
+      this.lastDisconnect = err;
+    }
     this.notifyError(err);
 
     // Trigger reconnection for connection errors
@@ -870,6 +889,20 @@ export class MessageLoopClient implements IClient {
    */
   private attemptReconnect(): void {
     if (this.isReconnecting || this.isClosedFlag) return;
+
+    // Terminal disconnects (3503 do-not-reconnect, 3514 upgrade required) end
+    // the loop instead of burning every attempt against a server that already
+    // gave its final answer.
+    if (this.lastDisconnect?.terminal) {
+      this.setConnectionState("disconnected");
+      return;
+    }
+    // A refused resume (3500: bad token, or another user's / another
+    // namespace's session) cannot succeed by presenting the same session id
+    // again — degrade the next attempt to a fresh session.
+    if (this.lastDisconnect?.rejectsResume) {
+      this.sessionId = null;
+    }
 
     // Check max attempts
     if (
