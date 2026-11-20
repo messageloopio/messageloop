@@ -1476,11 +1476,27 @@ func (c *Session) handleSubRefresh(ctx context.Context, in *clientpb.InboundMess
 	sem := make(chan struct{}, maxConcurrentPresenceEvents)
 	var wg sync.WaitGroup
 	for _, ch := range refresh.Channels {
+		// Coverage gate: a refresh only applies to subscriptions this session
+		// actually holds. Without it, a client could name any in-namespace
+		// channel, get it denied by the subscribe ACL route, and still make
+		// the server broadcast a presence leave for a session that was never
+		// there (review 2026-09-14 #4, completed here). It also stops the
+		// per-channel proxy round trip for channels the session does not have.
+		if !c.hasSubscription(ch) {
+			continue
+		}
 		p := c.rt.FindProxy(ch, "subscribe")
 		if p == nil {
 			continue
 		}
-		aclReq := &proxy.SubscribeAclProxyRequest{Channel: ch}
+		// The request carries the caller's identity, like checkSubscribeACL:
+		// the backend must be able to decide on identity and to audit who
+		// asked, not just which channel was named.
+		aclReq := &proxy.SubscribeAclProxyRequest{
+			Channel:   ch,
+			UserID:    c.UserID(),
+			SessionID: c.SessionID(),
+		}
 		aclResp, err := p.SubscribeAcl(ctx, aclReq)
 		if err != nil || aclResp.Error != nil {
 			// ACL check failed — revoke subscription for this channel.
@@ -1490,6 +1506,7 @@ func (c *Session) handleSubRefresh(ctx context.Context, in *clientpb.InboundMess
 			}
 			_ = c.rt.RemoveSubscription(ch, c)
 			if c.rt.ShouldTrackPresence(ch, ephemeral) {
+				userID := c.UserID()
 				sem <- struct{}{}
 				wg.Add(1)
 				go func(channel string) {
@@ -1497,7 +1514,7 @@ func (c *Session) handleSubRefresh(ctx context.Context, in *clientpb.InboundMess
 						<-sem
 						wg.Done()
 					}()
-					c.rt.PresenceLeave(ctx, channel, c.session, c.user, ephemeral)
+					c.rt.PresenceLeave(ctx, channel, c.SessionID(), userID, ephemeral)
 				}(ch)
 			}
 		}

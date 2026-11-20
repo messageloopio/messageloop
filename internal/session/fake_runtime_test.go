@@ -38,6 +38,13 @@ type fakeRuntime struct {
 
 	deletedLease    bool
 	deletedSnapshot bool
+
+	// subscribeProxy, when set, is returned by FindProxy for
+	// ("", "subscribe")-style lookups so handler tests can drive the proxy
+	// ACL path. subscribeACLCalls records every SubscribeAcl request.
+	subscribeProxy     proxy.Proxy
+	subscribeACLCalls  []*proxy.SubscribeAclProxyRequest
+	presenceLeaveCalls []string
 }
 
 func newFakeRuntime() *fakeRuntime {
@@ -120,6 +127,7 @@ func (f *fakeRuntime) PresenceJoin(ctx context.Context, ch string, c *Session) {
 }
 
 func (f *fakeRuntime) PresenceLeave(ctx context.Context, ch, sessionID, _ string, ephemeral bool) {
+	f.presenceLeaveCalls = append(f.presenceLeaveCalls, ch)
 	if !f.ShouldTrackPresence(ch, ephemeral) {
 		return
 	}
@@ -141,7 +149,12 @@ func (f *fakeRuntime) BuildClientSurveyResult(string, string, []*survey.SurveyRe
 	return &clientpb.SurveyResult{}
 }
 
-func (f *fakeRuntime) FindProxy(string, string) proxy.Proxy { return nil }
+func (f *fakeRuntime) FindProxy(_, method string) proxy.Proxy {
+	if method == "subscribe" {
+		return f.subscribeProxy
+	}
+	return nil
+}
 func (f *fakeRuntime) ProxyRPC(context.Context, string, string, *proxy.RPCProxyRequest) (*proxy.RPCProxyResponse, error) {
 	return nil, nil
 }
