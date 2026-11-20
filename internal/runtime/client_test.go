@@ -51,6 +51,13 @@ func (c *capturingTransport) RemoteAddr() string {
 	return "127.0.0.1:12345"
 }
 
+func (c *capturingTransport) Healthy() error {
+	if c.closed.Load() {
+		return errors.New("transport closed")
+	}
+	return nil
+}
+
 func (c *capturingTransport) WriteMany(data ...[]byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -147,6 +154,10 @@ func (f *failTransport) Write(data []byte) error {
 
 func (f *failTransport) WriteMany(data ...[]byte) error {
 	return f.writeErr
+}
+
+func (f *failTransport) Healthy() error {
+	return nil
 }
 
 func (f *failTransport) Close(disconnect Disconnect) error {

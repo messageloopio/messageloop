@@ -43,15 +43,18 @@ func (t *scriptedTransport) Write(data []byte) error {
 }
 
 func (t *scriptedTransport) WriteMany(data ...[]byte) error {
-	if t.probeErr != nil {
-		return t.probeErr
-	}
 	for _, d := range data {
 		if err := t.Write(d); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Healthy backs Attach's synchronous probe: probeErr makes the transport look
+// dead before any write, which is what a real transport reports after Close.
+func (t *scriptedTransport) Healthy() error {
+	return t.probeErr
 }
 
 func (t *scriptedTransport) Close(disconnect Disconnect) error {

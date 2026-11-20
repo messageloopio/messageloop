@@ -59,6 +59,15 @@ func (t *captureTransport) Close(protocol.Disconnect) error {
 
 func (t *captureTransport) RemoteAddr() string { return "127.0.0.1:12345" }
 
+func (t *captureTransport) Healthy() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return errors.New("transport closed")
+	}
+	return nil
+}
+
 // failPublishBroker is a Broker whose Publish fails. When failChannel is set,
 // only publications to that channel fail; otherwise every Publish fails.
 type failPublishBroker struct {
@@ -115,6 +124,13 @@ func (m *mockTransport) Close(disconnect protocol.Disconnect) error {
 
 func (m *mockTransport) RemoteAddr() string {
 	return "127.0.0.1:12345"
+}
+
+func (m *mockTransport) Healthy() error {
+	if m.closed {
+		return errors.New("transport closed")
+	}
+	return nil
 }
 
 // probeBroker records every Publish / History call so tests can assert

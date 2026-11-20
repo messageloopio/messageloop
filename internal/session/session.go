@@ -279,8 +279,11 @@ func (s *Session) Attach(att *Attachment) error {
 	if att == nil || att.Transport == nil {
 		return fmt.Errorf("attach: nil attachment")
 	}
-	if err := att.Transport.WriteMany(); err != nil {
-		return fmt.Errorf("attach: transport probe failed: %w", err)
+	// The probe is Healthy, not a zero-frame WriteMany: every transport's
+	// WriteMany iterates its frames, so an empty call could never detect a
+	// closed transport.
+	if err := att.Transport.Healthy(); err != nil {
+		return fmt.Errorf("attach: transport unavailable: %w", err)
 	}
 
 	s.mu.Lock()

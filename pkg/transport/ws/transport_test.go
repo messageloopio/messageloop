@@ -179,6 +179,44 @@ func TestCloseCode_FallsBackToNormalClosureWhenZero(t *testing.T) {
 	}
 }
 
+// TestTransport_Healthy pins the Attach probe: a live transport reports
+// healthy, and a local Close flips it. Before Healthy existed, Attach probed
+// with a zero-frame WriteMany, which every transport answers with nil — so a
+// dead transport attached successfully and only failed on the first write.
+func TestTransport_Healthy(t *testing.T) {
+	upgrader := websocket.Upgrader{}
+	ready := make(chan *Transport, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		ready <- newTransport(conn, websocket.TextMessage, time.Second)
+		// Keep the handler (and the conn) alive until the client goes away.
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	dialer := websocket.Dialer{}
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	clientConn, _, err := dialer.Dial(wsURL, nil)
+	require.NoError(t, err)
+	defer func() { _ = clientConn.Close() }()
+
+	transport := <-ready
+	require.NoError(t, transport.Healthy(), "a freshly attached transport must be healthy")
+
+	require.NoError(t, transport.Close(protocol.Disconnect{Code: 3500, Reason: "bye"}))
+	require.ErrorIs(t, transport.Healthy(), ErrTransportClosed)
+	require.ErrorIs(t, transport.WriteMany([]byte("late")), ErrTransportClosed)
+	// Close stays idempotent.
+	require.NoError(t, transport.Close(protocol.Disconnect{Code: 3500, Reason: "bye"}))
+}
+
 func TestCloseCode_PreservesNonZeroCode(t *testing.T) {
 	got := closeCode(protocol.Disconnect{Code: 3500, Reason: "invalid token"})
 	if got != 3500 {

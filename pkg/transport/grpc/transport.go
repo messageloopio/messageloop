@@ -53,6 +53,17 @@ func (t *Transport) Write(message []byte) error {
 	return t.WriteMany(message)
 }
 
+// Healthy reports whether the transport can still be used. It backs
+// session.Attach's synchronous probe (§6).
+func (t *Transport) Healthy() error {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	if t.closed {
+		return ErrTransportClosed
+	}
+	return nil
+}
+
 func (t *Transport) WriteMany(messages ...[]byte) error {
 	for i := 0; i < len(messages); i++ {
 		// Check if closed before enqueueing; the same lock is used by Close

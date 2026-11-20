@@ -113,6 +113,7 @@ type noopTransport struct{}
 
 func (noopTransport) Write([]byte) error              { return nil }
 func (noopTransport) WriteMany(...[]byte) error       { return nil }
+func (noopTransport) Healthy() error                  { return nil }
 func (noopTransport) Close(protocol.Disconnect) error { return nil }
 func (noopTransport) RemoteAddr() string              { return "sim" }
 

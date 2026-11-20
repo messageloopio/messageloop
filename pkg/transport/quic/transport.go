@@ -56,6 +56,15 @@ func (t *Transport) WriteMany(msgs ...[]byte) error {
 	return wrapPeerGone(t.w.WriteMany(msgs...))
 }
 
+// Healthy reports whether the transport can still be used. It backs
+// session.Attach's synchronous probe (§6).
+func (t *Transport) Healthy() error {
+	if t.w.IsClosed() {
+		return ErrTransportClosed
+	}
+	return nil
+}
+
 func (t *Transport) Close(disconnect protocol.Disconnect) error {
 	if !t.w.MarkClosed() {
 		return nil

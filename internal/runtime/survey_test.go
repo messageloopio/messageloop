@@ -798,6 +798,10 @@ func (t *blockingTransport) WriteMany(...[]byte) error {
 	return nil
 }
 
+func (t *blockingTransport) Healthy() error {
+	return nil
+}
+
 func (t *blockingTransport) Close(Disconnect) error { return nil }
 func (t *blockingTransport) RemoteAddr() string     { return "127.0.0.1:12345" }
 

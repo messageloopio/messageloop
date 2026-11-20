@@ -3,6 +3,7 @@ package ws
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -10,6 +11,10 @@ import (
 	"github.com/messageloopio/messageloop/internal/session"
 	"github.com/messageloopio/messageloop/internal/wire"
 )
+
+// ErrTransportClosed is returned by Healthy and Write after the transport has
+// been closed locally.
+var ErrTransportClosed = errors.New("ws transport is closed")
 
 // msgTypeFromSubprotocol returns the WebSocket message type for the given negotiated subprotocol.
 // "messageloop+proto" uses binary frames; all others use text frames.
@@ -25,6 +30,10 @@ type Transport struct {
 	msgType      int
 	writeMu      sync.Mutex
 	writeTimeout time.Duration
+	// closed records a local Close. It backs Healthy, which Attach uses to
+	// reject an attachment whose transport is already gone before starting a
+	// writer on it.
+	closed atomic.Bool
 }
 
 func newTransport(conn *websocket.Conn, msgType int, writeTimeout time.Duration) *Transport {
@@ -42,6 +51,9 @@ func (t *Transport) Write(msg []byte) error {
 func (t *Transport) WriteMany(msgs ...[]byte) error {
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
+	if t.closed.Load() {
+		return ErrTransportClosed
+	}
 	for _, msg := range msgs {
 		if t.writeTimeout > 0 {
 			_ = t.conn.SetWriteDeadline(time.Now().Add(t.writeTimeout))
@@ -56,6 +68,16 @@ func (t *Transport) WriteMany(msgs ...[]byte) error {
 	return nil
 }
 
+// Healthy reports whether the transport is still usable. Only a local Close is
+// observable synchronously; peer-side death is detected by the first write or
+// by the heartbeat.
+func (t *Transport) Healthy() error {
+	if t.closed.Load() {
+		return ErrTransportClosed
+	}
+	return nil
+}
+
 func (t *Transport) Close(disconnect protocol.Disconnect) error {
 	// gorilla/websocket documents WriteControl (and Close) as safe to call
 	// concurrently with every other method, so Close must NOT take writeMu:
@@ -66,6 +88,11 @@ func (t *Transport) Close(disconnect protocol.Disconnect) error {
 	// writer and the read loop, which owns all reads on this connection
 	// (gorilla/websocket requires a single reader, so Close must not drain
 	// frames itself).
+	if !t.closed.CompareAndSwap(false, true) {
+		// Already closed: stay idempotent instead of writing a second close
+		// frame onto a dead connection.
+		return nil
+	}
 	defer func() { _ = t.conn.Close() }()
 
 	deadline := time.Now().Add(5 * time.Second)

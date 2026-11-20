@@ -27,6 +27,7 @@ type simNoopTransport struct{}
 
 func (simNoopTransport) Write([]byte) error              { return nil }
 func (simNoopTransport) WriteMany(...[]byte) error       { return nil }
+func (simNoopTransport) Healthy() error                  { return nil }
 func (simNoopTransport) Close(protocol.Disconnect) error { return nil }
 func (simNoopTransport) RemoteAddr() string              { return "sim" }
 

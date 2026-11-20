@@ -9,6 +9,13 @@ type Transport interface {
 	WriteMany(...[]byte) error
 	Close(Disconnect) error
 	RemoteAddr() string
+	// Healthy reports whether the transport can still be used, so Attach can
+	// reject an already-closed attachment synchronously (§6: a failed Attach
+	// after Detach falls through to Close, never to "Directory held with no
+	// attachment"). A nil error means "not known to be closed": peer-side
+	// death that no local write has observed yet cannot be detected here and
+	// stays the first write's job.
+	Healthy() error
 }
 
 // ErrPeerGone marks a transport write error whose shape means the peer went

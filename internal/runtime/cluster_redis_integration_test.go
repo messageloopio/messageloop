@@ -122,6 +122,13 @@ func (c *integrationCapturingTransport) WriteMany(data ...[]byte) error {
 	return nil
 }
 
+func (c *integrationCapturingTransport) Healthy() error {
+	if c.closed.Load() {
+		return errors.New("transport closed")
+	}
+	return nil
+}
+
 func (c *integrationCapturingTransport) Close(disconnect protocol.Disconnect) error {
 	c.closed.Store(true)
 	c.closeCount.Add(1)

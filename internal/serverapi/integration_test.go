@@ -63,6 +63,7 @@ type mockTransport struct{ closed bool }
 
 func (m *mockTransport) Write([]byte) error              { return nil }
 func (m *mockTransport) WriteMany(...[]byte) error       { return nil }
+func (m *mockTransport) Healthy() error                  { return nil }
 func (m *mockTransport) Close(protocol.Disconnect) error { m.closed = true; return nil }
 func (m *mockTransport) RemoteAddr() string              { return "127.0.0.1:0" }
 

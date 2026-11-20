@@ -91,6 +91,10 @@ func (m *MockTransport) WriteMany(data ...[]byte) error {
 	return nil
 }
 
+func (m *MockTransport) Healthy() error {
+	return nil
+}
+
 func (m *MockTransport) Close(disconnect Disconnect) error {
 	return nil
 }

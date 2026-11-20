@@ -50,6 +50,15 @@ func (m *mockTransport) WriteMany(data ...[]byte) error {
 	return nil
 }
 
+func (m *mockTransport) Healthy() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return fmt.Errorf("transport closed")
+	}
+	return nil
+}
+
 func (m *mockTransport) Close(disconnect Disconnect) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

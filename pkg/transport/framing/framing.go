@@ -97,6 +97,14 @@ func (fw *Writer) MarkClosed() bool {
 	return true
 }
 
+// IsClosed reports whether MarkClosed already ran. It backs the transport
+// adapters' Healthy, which session.Attach uses as a synchronous probe.
+func (fw *Writer) IsClosed() bool {
+	fw.writeMu.Lock()
+	defer fw.writeMu.Unlock()
+	return fw.closed
+}
+
 // WriteDisconnectFrame marshals and writes the DISCONNECT_ERROR envelope
 // best-effort, bounded by DisconnectFrameTimeout instead of the write
 // timeout, so a backed-up stream cannot stall the close path.
