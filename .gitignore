@@ -37,6 +37,8 @@ mise.local.toml
 /nul
 .claude/settings.local.json
 .zcode/
+.openidea/
+.workbuddy/
 
 config.yaml
 /sdks/go/bin/
