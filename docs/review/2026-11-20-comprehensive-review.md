@@ -265,3 +265,33 @@ if n.cluster != nil {
 
 **仍未处理**：P2-1/2/3/4/5/6 与 P3-1…P3-10（见 §2），其中 P2-1（batcher `Close` 屏障）、P2-3（`onGap` 阻塞 catch-up）建议下一个迭代优先。
 
+---
+
+## 8. 第二轮修复记录（2026-12-01）：P2 全部 + P3 低风险项
+
+P2 六条全部修复；P3 处理了文档漂移、日志双轨、堆分配、注释语言与测试时长五项，P3-1/2/7/8 未动（理由见下）。
+
+| 编号 | 修复内容 | 改动位置 | 回归用例（均已验证"去掉修复即失败"） |
+|---|---|---|---|
+| P2-1 | batcher 增 `closed atomic.Bool`：`Deliver` 见到 closed 直接走 `immediate`；`accumulatorFor` 在 `b.mu` 下复查并返回 nil；`Close` 先置位、再取一次 `b.mu` 作栅栏、最后启动 `wg.Wait` | `internal/runtime/broadcast_batcher.go` | `TestBatcher_CloseIsBarrier`（Close 后不得新建 accumulator） |
+| P2-2 | `Close` 的扫尾改为 `flushAbandoned`：仍有 `inFlight` 广播时放弃该批（history catch-up 兜底）并计数返回，否则自行广播一次——不再与 flusher 并发 | 同上 + `internal/runtime/node.go`（`Shutdown` 记录被放弃的频道数） | `TestBatcher_CloseNeverOverlapsInFlightBroadcast`（峰值并发必须为 1；去掉保护后 Close 阻塞在 5s 上限被杀） |
+| P2-3 | `onGap` 只保留快照/信封/计数，扇出交给后台协程，并用 `gapSlots` 限并发（16）；扇出内部按 presence 的节奏小规模串行、大规模有界并发 | `internal/runtime/node.go` | `TestNode_OnGapDoesNotBlockCaller`（写阻塞的订阅者不得拖住 `onGap`） |
+| P2-4 | 新增 `identitySnapshot()`（一次 RLock 取三元组）；RPC/发布/订阅/退订/集群刷新路径全部改走它，不再裸读 `c.client/c.session/c.user` | `internal/session/client.go` | `TestSession_HandlerIdentityIsRaceFree`（并发"resume 改写" + 发布处理，`-race` 下无告警） |
+| P2-5 | `degradedCount atomic.Int64` 镜像；`clearDegraded` 在计数为 0 时直接返回，不碰全局锁；mark/clear/reset 三处同步维护 | `pkg/redisbroker/{redis,pubsub}.go` | `TestRedisBroker_ClearDegradedFastPath`（持锁状态下调用必须立即返回） |
+| P2-6 | `Cluster.Shutdown` 使用独立的新预算，不再复用可能已过期的 drain ctx | `internal/runtime/node.go` | 无新增用例：完整构造 5 个集群依赖的代价高于收益，由既有 Shutdown 测试与代码审阅覆盖 |
+| P3-4 | `AGENTS.md`/`copilot-instructions.md` 类型名改为真实存在的 `NewClient`/`Session`，去掉不存在的 `EncodingTypeJSON`/`ClientSession`，断连码范围更正为 3000-3514 | `AGENTS.md`、`.github/copilot-instructions.md` | 文档类，无需测试 |
+| P3-5 | `slog.Info` → `log.InfoContext`（与包内统一，走 lynx/zap 的 slog handler） | `cmd/server/main.go` | 同上 |
+| P3-6 | `hub.index()` 内联 FNV-1a，去掉 `fnv.New64a()` 的接口逃逸与堆分配 | `internal/session/hub.go` | `TestHub_IndexMatchesFNV1a`（与 `hash/fnv` 逐桶比对，含 CJK 通道名） |
+| P3-9 | `Runtime` 段落注释与 `user` 字段注释改为英文，与全包一致 | `internal/session/{runtime,session}.go` | 文档类 |
+| P3-10 | Redis 探测改为 `MaxRetries: -1` + `DialTimeout: 200ms`：`pkg/redisbroker` 121s → 29s，`internal/runtime` 74s → 56s | `pkg/redisbroker/cluster_command_bus_test.go`、`internal/runtime/cluster_redis_integration_test.go` | 计时验证 |
+
+**未处理及理由**：
+
+- **P3-1（`Runtime` 38 方法上帝接口）**：拆分需要一次性改动 12+ 个测试替身与全部 handler 调用点，属独立重构，建议单独立项。
+- **P3-2（`pkg/*` 依赖 `internal/*`）**：`pkg/` 下 45 个文件仍导入 internal，方向是把 `Node` 依赖收窄成 protocol 模块内的接口，同样属结构性改造。
+- **P3-7（3502 语义复用）**：真正修复要新增一个"会话被接管"的断连码并同步两端 SDK 的终态表，属协议变更，需先定语义再改。
+- **P3-8（`key_id` 标签基数）**：是设计 G7 的有意取舍，改法（上限 / 前 N + other）需要产品口径确认。
+- **P3-10 的 `testing.Short()` 分层**：本轮只做了探测提速（收益最大）；剩余耗时来自 survey/heartbeat 的真实 5s 超时等待，加 `-short` 门控会牺牲默认覆盖，留给需要快速本地循环时再定。
+
+**验证**：`go build ./...`、`go vet ./...` 通过；全量 `go test ./...` 通过；`-race` 覆盖 `internal/session`、`internal/runtime`、`pkg/redisbroker`。
+
