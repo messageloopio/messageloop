@@ -379,6 +379,7 @@ func (b *redisBroker) markDegraded(channel string, reason string) {
 		return
 	}
 	b.degraded[channel] = struct{}{}
+	b.degradedCount.Store(int64(len(b.degraded)))
 	if metrics := b.getMetrics(); metrics != nil {
 		metrics.LiveDegradedChannels.Set(float64(len(b.degraded)))
 	}
@@ -390,12 +391,19 @@ func (b *redisBroker) markDegraded(channel string, reason string) {
 // clearDegraded removes channel's degraded mark on its next successful
 // enqueue (D4). Only the true→false transition updates the gauge and logs.
 func (b *redisBroker) clearDegraded(channel string) {
+	// Fast path: a healthy bus has no degraded channel, so the common case
+	// must not touch the global lock — this runs once per publication on the
+	// delivery workers.
+	if b.degradedCount.Load() == 0 {
+		return
+	}
 	b.degradedMu.Lock()
 	if _, ok := b.degraded[channel]; !ok {
 		b.degradedMu.Unlock()
 		return
 	}
 	delete(b.degraded, channel)
+	b.degradedCount.Store(int64(len(b.degraded)))
 	if metrics := b.getMetrics(); metrics != nil {
 		metrics.LiveDegradedChannels.Set(float64(len(b.degraded)))
 	}
@@ -415,6 +423,7 @@ func (b *redisBroker) clearAllDegraded() {
 		return
 	}
 	b.degraded = make(map[string]struct{})
+	b.degradedCount.Store(0)
 	if metrics := b.getMetrics(); metrics != nil {
 		metrics.LiveDegradedChannels.Set(0)
 	}

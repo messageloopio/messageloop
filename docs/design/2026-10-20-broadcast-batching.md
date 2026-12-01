@@ -328,3 +328,15 @@ DrainAll 之前调 `batcher.Close()`(先清积压再断客户端)。
    `"json":{}` 字面量天然存活(搜索从上一处插入点之后继续)。
 6. **批量帧记 delivered-offset 记批内最大值**:同帧原子送达,与方案 §4.2
    一致;`recordDeliveredOffsets` 调用点随委托化合并。
+7. **Close 是屏障,不是信号(2026-12-01 修复)**:`Close` 先置 `closed`
+   (atomic)再关 `done`;`Deliver` 见到 closed 直接走 `immediate`,
+   `accumulatorFor` 在 `b.mu` 下复查 closed 并拒绝新建。此前 Deliver 在
+   Close 与 broker 关闭之间仍会新建 accumulator,其 `wg.Add` 与 Close 内的
+   `wg.Wait` 并发——`sync.WaitGroup` 明确禁止(`Wait` 返回后不得再 `Add`,
+   否则 panic)。屏障的栅栏是 `b.mu`:Close 置位后先取一次锁再启动 `Wait`,
+   任何"读到旧值"的 `Add` 都发生在这次加锁之前。
+8. **扫尾不再并发广播**:超时分支原先对残留缓冲直接 `acc.flush`,与 flusher
+   仍在进行的广播并发,破坏同频道线序。现改为 `flushAbandoned`:若该
+   accumulator 仍有 `inFlight` 广播,放弃这批(重启后由 history catch-up
+   补齐,与进程退出的既有语义一致)并计入返回值,由 `Node.Shutdown` 打一条
+   警告;否则自己广播一次。没有并发,也不会让 Close 卡在慢订阅者上。

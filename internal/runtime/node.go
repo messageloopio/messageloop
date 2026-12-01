@@ -63,6 +63,13 @@ type Node struct {
 	occMu       sync.Mutex
 	lastApplied map[string]map[string]uint64 // ch -> session -> last applied gen
 	occGens     map[string]uint64            // ch -> fallback gen counter
+
+	// gapSlots bounds concurrent gap-notice fan-outs. The notices run off the
+	// broker's catch-up goroutine, so a burst of gapped channels must not put
+	// unbounded concurrent writers on the network. Lazily initialised in
+	// onGap so a zero-value Node stays usable (tests build them directly).
+	gapSlots     chan struct{}
+	gapSlotsOnce sync.Once
 }
 
 const (
@@ -269,7 +276,10 @@ func (n *Node) Shutdown() {
 	// Flush and stop the batching layer before draining clients, so buffered
 	// publications reach their subscribers instead of racing the disconnect.
 	if n.batcher != nil {
-		n.batcher.Close()
+		if abandoned := n.batcher.Close(); abandoned > 0 {
+			log.WarnContext(ctx, "shutdown: abandoned buffered broadcasts with an in-flight fan-out",
+				"channels", abandoned)
+		}
 	}
 
 	// Signal the disconnect code to indicate server-initiated shutdown.
@@ -286,8 +296,15 @@ func (n *Node) Shutdown() {
 	}
 
 	if n.cluster != nil {
-		if err := n.cluster.Shutdown(ctx); err != nil {
-			log.WarnContext(ctx, "cluster shutdown error", "error", err)
+		// The control plane gets its own budget: reusing the drain ctx would
+		// hand it an already-expired deadline exactly when the drain timed
+		// out, turning an orderly shutdown into "cancel everything at once".
+		// A skipped cluster shutdown leaves the node lease to expire by TTL,
+		// so peers keep routing to a node that is gone.
+		clusterCtx, clusterCancel := context.WithTimeout(context.Background(), DefaultShutdownTimeout)
+		defer clusterCancel()
+		if err := n.cluster.Shutdown(clusterCtx); err != nil {
+			log.WarnContext(clusterCtx, "cluster shutdown error", "error", err)
 		}
 	}
 }
@@ -1621,6 +1638,15 @@ func gapNoticeReasonLabel(reason HistoryGapReason) string {
 // unset when unknown). With no local subscribers nothing is sent and no
 // notice metric is counted (the broker's internal gap counter still ran).
 // Delivery counts no MessagesDelivered.
+//
+// It never blocks the caller: it runs on the broker's catch-up consumer
+// goroutine, whose handler contract forbids blocking, while Send waits for
+// the writer's write confirmation (budgeted at broadcastWriteBudget). One
+// slow subscriber would otherwise stall live consumption for every channel
+// on this node — and a stalled Redis consumer starts dropping from its
+// 1024-entry buffer. Only the cheap part (subscriber snapshot, envelope
+// build, counter) stays here; the fan-out is handed to a background
+// goroutine bounded by gapSlots.
 func (n *Node) onGap(gap CatchUpGap) {
 	recipients := n.hub.GetMatchingSubscribers(gap.Channel)
 	if len(recipients) == 0 {
@@ -1640,15 +1666,56 @@ func (n *Node) onGap(gap CatchUpGap) {
 		n.metrics.LiveGapNoticeTotal.WithLabelValues(gapNoticeReasonLabel(gap.Reason)).Inc()
 	}
 
+	n.gapSlotsOnce.Do(func() { n.gapSlots = make(chan struct{}, gapFanoutConcurrency) })
+	ch := gap.Channel
+	go func() {
+		// Waiting for a slot happens here, never on the catch-up path: a
+		// burst of gapped channels queues up instead of dropping notices or
+		// stalling the broker.
+		n.gapSlots <- struct{}{}
+		defer func() { <-n.gapSlots }()
+		n.sendGapNotice(ch, recipients, out)
+	}()
+}
+
+// gapFanoutConcurrency bounds simultaneous gap-notice fan-outs node-wide.
+const gapFanoutConcurrency = 16
+
+// sendGapNotice delivers one gap notice to the recipient snapshot taken by
+// onGap, with the same rhythm as deliverPresenceEvent: serial for a handful
+// of recipients, bounded goroutines above it.
+func (n *Node) sendGapNotice(ch string, recipients []*session.Session, out *clientpb.OutboundMessage) {
 	ctx := context.Background()
-	for _, c := range recipients {
+	send := func(c *session.Session) {
 		if err := c.Send(ctx, out); err != nil {
-			log.WarnContext(ctx, "failed to send gap notice", err, "channel", gap.Channel, "session", c.SessionID())
+			log.WarnContext(ctx, "failed to send gap notice", "error", err, "channel", ch, "session", c.SessionID())
 			if n.metrics != nil {
 				n.metrics.DeliveryFailures.Inc()
 			}
 		}
 	}
+
+	const gapParallelThreshold = 8
+	if len(recipients) <= gapParallelThreshold {
+		for _, c := range recipients {
+			send(c)
+		}
+		return
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, broadcastParallelLimit)
+	for _, c := range recipients {
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(c *session.Session) {
+			defer func() {
+				<-sem
+				wg.Done()
+			}()
+			send(c)
+		}(c)
+	}
+	wg.Wait()
 }
 
 // PresenceSnapshotLimit resolves the presence snapshot cap for ch: the

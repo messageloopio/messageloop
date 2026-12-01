@@ -153,6 +153,17 @@ func (c *Session) UserID() string {
 	return c.user
 }
 
+// identitySnapshot returns the session's wire identity as one consistent
+// triple. Handlers must use it instead of reading the fields directly: a
+// resume rewrites them under c.mu (see finishConnect) while the superseded
+// shell's read loop may still be dispatching handlers, so an unlocked read
+// races that write.
+func (c *Session) identitySnapshot() (clientID, sessionID, userID string) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.client, c.session, c.user
+}
+
 // Send enqueues an outbound message for delivery on the session's current
 // attachment.
 func (c *Session) Send(ctx context.Context, msg *clientpb.OutboundMessage) error {
@@ -857,6 +868,9 @@ func (c *Session) sendRequestError(ctx context.Context, in *clientpb.InboundMess
 // namespace scope, routability, static Decide, then the proxy — a proxy
 // approval must never bypass a static deny.
 func (c *Session) checkSubscribeACL(ctx context.Context, in *clientpb.InboundMessage, ch *clientpb.Subscription) *sharedv2.Error {
+	// Identity under the lock: a resume may rewrite it while this handler
+	// still runs on the superseded shell's read loop.
+	_, sessionID, userID := c.identitySnapshot()
 	// 0. Namespace scope: the channel must live under the session's namespace
 	// (multi-tenant isolation; see checkNamespace).
 	if nsErr := c.checkNamespace(ch.Channel); nsErr != nil {
@@ -881,8 +895,8 @@ func (c *Session) checkSubscribeACL(ctx context.Context, in *clientpb.InboundMes
 	// 2. Static authorization: language inclusion against the authorizer
 	// rules. This runs before the proxy, so a proxy that allows can never
 	// punch a hole in a static deny.
-	if dec := c.rt.Authorizer().Decide(c.rt.UserPrincipal(c.user), ActionSubscribePattern, ch.Channel); !dec.Allow {
-		log.WarnContext(ctx, "ACL denied subscribe", "channel", ch.Channel, "user", c.user, "reason", dec.Reason)
+	if dec := c.rt.Authorizer().Decide(c.rt.UserPrincipal(userID), ActionSubscribePattern, ch.Channel); !dec.Allow {
+		log.WarnContext(ctx, "ACL denied subscribe", "channel", ch.Channel, "user", userID, "reason", dec.Reason)
 		return &sharedv2.Error{
 			Code:    "PERMISSION_DENIED",
 			Type:    "acl_error",
@@ -898,8 +912,8 @@ func (c *Session) checkSubscribeACL(ctx context.Context, in *clientpb.InboundMes
 		aclReq := &proxy.SubscribeAclProxyRequest{
 			Channel:   ch.Channel,
 			Token:     ch.Token,
-			UserID:    c.user,
-			SessionID: c.session,
+			UserID:    userID,
+			SessionID: sessionID,
 		}
 		aclResp, err := p.SubscribeAcl(ctx, aclReq)
 		if err != nil {
@@ -1001,11 +1015,12 @@ func (c *Session) handleRPC(ctx context.Context, in *clientpb.InboundMessage, rp
 	}
 
 	// Check if there's a proxy configured for this channel/method
+	clientID, sessionID, userID := c.identitySnapshot()
 	proxyReq := &proxy.RPCProxyRequest{
 		ID:        in.Id,
-		ClientID:  c.client,
-		SessionID: c.session,
-		UserID:    c.user,
+		ClientID:  clientID,
+		SessionID: sessionID,
+		UserID:    userID,
 		Channel:   channel,
 		Method:    method,
 		Payload:   rpcReq.Payload,
@@ -1138,9 +1153,11 @@ func (c *Session) handlePublish(ctx context.Context, in *clientpb.InboundMessage
 	}
 
 	// Static authorization first (PR-KA-A4 §8.1): a proxy that allows must
-	// never override a static deny.
-	if dec := c.rt.Authorizer().Decide(c.rt.UserPrincipal(c.user), ActionPublish, channel); !dec.Allow {
-		log.WarnContext(ctx, "ACL denied publish", "channel", channel, "user", c.user, "reason", dec.Reason)
+	// never override a static deny. The identity is snapshotted under the
+	// lock: a resume may rewrite it while this handler runs on the shell.
+	_, sessionID, userID := c.identitySnapshot()
+	if dec := c.rt.Authorizer().Decide(c.rt.UserPrincipal(userID), ActionPublish, channel); !dec.Allow {
+		log.WarnContext(ctx, "ACL denied publish", "channel", channel, "user", userID, "reason", dec.Reason)
 		return c.Send(ctx, MakeOutboundMessage(in, func(out *clientpb.OutboundMessage) {
 			out.Envelope = &clientpb.OutboundMessage_Error{
 				Error: &sharedv2.Error{
@@ -1160,8 +1177,8 @@ func (c *Session) handlePublish(ctx context.Context, in *clientpb.InboundMessage
 		aclReq := &proxy.PublishAclProxyRequest{
 			Channel:   channel,
 			Token:     publish.Token,
-			UserID:    c.user,
-			SessionID: c.session,
+			UserID:    userID,
+			SessionID: sessionID,
 		}
 		aclResp, err := p.PublishAcl(ctx, aclReq)
 		if err != nil {
@@ -1235,6 +1252,10 @@ func (c *Session) handlePublish(ctx context.Context, in *clientpb.InboundMessage
 }
 
 func (c *Session) handleSubscribe(ctx context.Context, in *clientpb.InboundMessage, sub *clientpb.Subscribe) error {
+	// One identity snapshot for the whole request: the presence and proxy
+	// notifications below must agree with each other and must not race a
+	// resume rewriting the fields.
+	_, sessionID, userID := c.identitySnapshot()
 	subs := []*clientpb.Subscription{}
 	addedChannels := make([]string, 0, len(sub.Subscriptions))
 	addedPresence := make([]string, 0, len(sub.Subscriptions))
@@ -1281,7 +1302,7 @@ func (c *Session) handleSubscribe(ctx context.Context, in *clientpb.InboundMessa
 				}
 			}
 			for _, channel := range addedPresence {
-				_ = c.rt.Presence().Remove(ctx, channel, c.session)
+				_ = c.rt.Presence().Remove(ctx, channel, sessionID)
 			}
 			return err
 		}
@@ -1301,9 +1322,9 @@ func (c *Session) handleSubscribe(ctx context.Context, in *clientpb.InboundMessa
 		// Notify proxy about subscription
 		if p := c.rt.FindProxy(ch.Channel, "subscribe"); p != nil {
 			subscribedReq := &proxy.OnSubscribedProxyRequest{
-				SessionID: c.session,
+				SessionID: sessionID,
 				Channel:   ch.Channel,
-				Username:  c.user,
+				Username:  userID,
 			}
 			_, _ = p.OnSubscribed(ctx, subscribedReq) // Ignore error for notification
 		}
@@ -1351,6 +1372,10 @@ func (c *Session) handleUnsubscribe(ctx context.Context, in *clientpb.InboundMes
 	// Publish presence leave events with bounded concurrency: one goroutine
 	// per channel would explode on a batch of thousands of unsubscribes.
 	const maxConcurrentPresenceEvents = 16
+	// One identity snapshot for the whole request: the leave events and the
+	// proxy notifications must agree, and neither may race a resume
+	// rewriting the fields.
+	_, sessionID, userID := c.identitySnapshot()
 	sem := make(chan struct{}, maxConcurrentPresenceEvents)
 	var wg sync.WaitGroup
 	for _, sub := range unsubscribe.Subscriptions {
@@ -1377,7 +1402,7 @@ func (c *Session) handleUnsubscribe(ctx context.Context, in *clientpb.InboundMes
 					<-sem
 					wg.Done()
 				}()
-				c.rt.PresenceLeave(ctx, channel, c.session, c.user, ephemeral)
+				c.rt.PresenceLeave(ctx, channel, sessionID, userID, ephemeral)
 			}(sub.Channel)
 		}
 
@@ -1385,9 +1410,9 @@ func (c *Session) handleUnsubscribe(ctx context.Context, in *clientpb.InboundMes
 		p := c.rt.FindProxy(sub.Channel, "unsubscribe")
 		if p != nil {
 			unsubscribedReq := &proxy.OnUnsubscribedProxyRequest{
-				SessionID: c.session,
+				SessionID: sessionID,
 				Channel:   sub.Channel,
-				Username:  c.user,
+				Username:  userID,
 			}
 			_, _ = p.OnUnsubscribed(ctx, unsubscribedReq) // Ignore error for notification
 		}
@@ -1449,11 +1474,11 @@ func (c *Session) throttledClusterRefresh() {
 					// fencing is gone. Disconnect (3502) without unbinding
 					// the directory lease or deleting cluster state — the
 					// new owner is serving the session.
-					log.WarnContext(clusterCtx, "session fenced by another owner, disconnecting", "session", c.session)
+					log.WarnContext(clusterCtx, "session fenced by another owner, disconnecting", "session", c.SessionID())
 					c.disconnectFenced()
 					return
 				}
-				log.WarnContext(clusterCtx, "failed to refresh cluster session state", "session", c.session, "error", err)
+				log.WarnContext(clusterCtx, "failed to refresh cluster session state", "session", c.SessionID(), "error", err)
 			}
 		}()
 	}

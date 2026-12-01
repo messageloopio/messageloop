@@ -1392,3 +1392,34 @@ func TestRedisBroker_DispatchOccupancy_InlinePathUnchanged(t *testing.T) {
 	require.Equal(t, float64(0), testutil.ToFloat64(metrics.LiveDropTotal))
 	require.False(t, isDegraded(b, "ch"))
 }
+
+// TestRedisBroker_ClearDegradedFastPath pins P2-5: on a healthy bus the
+// per-publication clearDegraded must stay off the global degradedMu. Holding
+// the lock and requiring the call to return proves the fast path exists —
+// without it the call blocks until the lock is released, which is exactly
+// what 16 delivery workers would do to each other on every message.
+func TestRedisBroker_ClearDegradedFastPath(t *testing.T) {
+	b := newTestRedisBroker()
+
+	b.degradedMu.Lock()
+	done := make(chan struct{})
+	go func() {
+		b.clearDegraded("ch")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		b.degradedMu.Unlock()
+		t.Fatal("clearDegraded blocked on degradedMu with no degraded channel: the fast path is missing")
+	}
+	b.degradedMu.Unlock()
+
+	// The slow path still clears a real mark and keeps the mirror honest.
+	b.markDegraded("ch", "test")
+	require.True(t, isDegraded(b, "ch"))
+	require.Equal(t, int64(1), b.degradedCount.Load())
+	b.clearDegraded("ch")
+	require.False(t, isDegraded(b, "ch"))
+	require.Equal(t, int64(0), b.degradedCount.Load(), "the counter must mirror the map")
+}

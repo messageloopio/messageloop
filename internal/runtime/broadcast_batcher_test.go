@@ -24,6 +24,57 @@ type batchRecorder struct {
 	block     chan struct{}
 	unblocked sync.Once     // unblock is idempotent (test + cleanup)
 	batchDone chan struct{} // signaled after each recorded batch
+
+	// active / maxActive track how many broadcasts run at the same time.
+	// Concurrent fan-out on one channel is exactly the reordering hazard
+	// Close's sweep must not introduce, so tests assert maxActive stays 1.
+	active    int
+	maxActive int
+	entered   chan struct{} // buffered; signaled when a broadcast starts
+}
+
+// enter brackets a broadcast and signals tests waiting for one to start.
+func (r *batchRecorder) enter() {
+	r.mu.Lock()
+	r.active++
+	if r.active > r.maxActive {
+		r.maxActive = r.active
+	}
+	r.mu.Unlock()
+	select {
+	case r.entered <- struct{}{}:
+	default:
+	}
+}
+
+func (r *batchRecorder) leave() {
+	r.mu.Lock()
+	r.active--
+	r.mu.Unlock()
+}
+
+// peakConcurrency returns the largest number of simultaneous broadcasts.
+func (r *batchRecorder) peakConcurrency() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.maxActive
+}
+
+// offsetCounts returns how many times each offset was delivered, batched or
+// immediate; a correct run delivers every offset exactly once.
+func (r *batchRecorder) offsetCounts() map[uint64]int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	counts := make(map[uint64]int, len(r.immediate))
+	for _, off := range r.immediate {
+		counts[off]++
+	}
+	for _, batch := range r.batches {
+		for _, off := range batch {
+			counts[off]++
+		}
+	}
+	return counts
 }
 
 func (r *batchRecorder) recordImmediate(offset uint64) {
@@ -46,6 +97,13 @@ func (r *batchRecorder) recordBatch(offsets []uint64) {
 		default:
 		}
 	}
+}
+
+// setBlock parks every subsequent broadcast until unblock.
+func (r *batchRecorder) setBlock() {
+	r.mu.Lock()
+	r.block = make(chan struct{})
+	r.mu.Unlock()
 }
 
 func (r *batchRecorder) unblock() {
@@ -71,14 +129,19 @@ func newBatcherHarness(t *testing.T, s config.BatchingSettings) (*publicationBat
 	t.Helper()
 	node := NewNode(nil)
 	b := newPublicationBatcher(node, s)
-	rec := &batchRecorder{batchDone: make(chan struct{}, 64)}
+	rec := &batchRecorder{batchDone: make(chan struct{}, 64), entered: make(chan struct{}, 64)}
 	b.immediate = func(ch string, pub *Publication) error {
 		rec.recordImmediate(pub.Offset)
 		return nil
 	}
 	b.broadcast = func(ch string, pubs []*Publication) error {
-		if rec.block != nil {
-			<-rec.block
+		rec.enter()
+		defer rec.leave()
+		rec.mu.Lock()
+		block := rec.block
+		rec.mu.Unlock()
+		if block != nil {
+			<-block
 		}
 		offsets := make([]uint64, len(pubs))
 		for i, pub := range pubs {
@@ -188,18 +251,7 @@ func TestBatcher_BackpressureBlocks(t *testing.T) {
 		MaxDelay: 20 * time.Millisecond, MaxMessages: 2, MaxBatchBytes: 64 * 1024,
 		MinSubscribers: 1, IdleReap: time.Second,
 	})
-	rec.block = make(chan struct{})
-	b.broadcast = func(ch string, pubs []*Publication) error {
-		if rec.block != nil {
-			<-rec.block
-		}
-		offsets := make([]uint64, len(pubs))
-		for i, p := range pubs {
-			offsets[i] = p.Offset
-		}
-		rec.recordBatch(offsets)
-		return nil
-	}
+	rec.setBlock()
 
 	// p1+p2 fill the first buffer; the flusher swaps and parks in the
 	// blocked broadcast. p3+p4 fill the second; p5 must block.
@@ -297,6 +349,99 @@ func TestBatcher_ClosedFallsThroughToImmediate(t *testing.T) {
 	require.NoError(t, b.Deliver("game.room1", pub(2, 8)))
 	assert.Equal(t, [][]uint64{{1}}, rec.batchesSnapshot(), "Close must flush the pending window")
 	assert.Equal(t, []string{"imm:2"}, rec.snapshot()[1:], "Deliver after Close must take the immediate path")
+}
+
+// TestBatcher_CloseIsBarrier pins P2-1: after Close, a delivery for a channel
+// that never had an accumulator must go straight out instead of resurrecting
+// one. Creating an accumulator there would both leak a goroutine and race
+// Add against the WaitGroup Wait inside Close (which panics once a Wait has
+// returned).
+func TestBatcher_CloseIsBarrier(t *testing.T) {
+	b, rec := newBatcherHarness(t, config.BatchingSettings{
+		MaxDelay: 10 * time.Second, MaxMessages: 8, MaxBatchBytes: 64 * 1024,
+		MinSubscribers: 1, IdleReap: time.Second,
+	})
+	b.Close()
+
+	require.NoError(t, b.Deliver("game.room1", pub(1, 8)))
+	assert.Nil(t, b.lookup("game.room1"), "no accumulator may be created after Close")
+	assert.Empty(t, rec.batchesSnapshot(), "nothing may be buffered after Close")
+	assert.Equal(t, []string{"imm:1"}, rec.snapshot(), "the publication must take the immediate path")
+}
+
+// TestBatcher_CloseNeverOverlapsInFlightBroadcast pins P2-2: the sweep in
+// Close must not fan out a channel whose previous batch is still being
+// broadcast. Two concurrent broadcasts on one channel interleave on the wire,
+// which is exactly the per-channel ordering the batching layer promises.
+// Such leftovers are abandoned instead (recovered by history catch-up).
+func TestBatcher_CloseNeverOverlapsInFlightBroadcast(t *testing.T) {
+	b, rec := newBatcherHarness(t, config.BatchingSettings{
+		MaxDelay: 20 * time.Millisecond, MaxMessages: 8, MaxBatchBytes: 64 * 1024,
+		MinSubscribers: 1, IdleReap: time.Second,
+	})
+	rec.setBlock()
+
+	// The first publication starts a window; the flusher picks it up and
+	// parks inside the broadcast.
+	require.NoError(t, b.Deliver("game.room1", pub(1, 8)))
+	select {
+	case <-rec.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("flusher never started its broadcast")
+	}
+	// A second publication lands in the buffer while broadcast #1 is parked.
+	require.NoError(t, b.Deliver("game.room1", pub(2, 8)))
+
+	// Close runs on its own goroutine: a sweep that broadcasts over the
+	// parked batch would block here until the block is released — the
+	// reordering bug and a stalled shutdown in one. Bound it so a regression
+	// fails fast instead of hanging the suite.
+	closed := make(chan int, 1)
+	go func() { closed <- b.Close() }()
+	select {
+	case abandoned := <-closed:
+		assert.Equal(t, 1, abandoned, "the buffered publication must be reported as abandoned")
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close blocked: the sweep must not broadcast over an in-flight one")
+	}
+	assert.Equal(t, 1, rec.peakConcurrency(),
+		"Close must not broadcast while another broadcast for the channel is in flight")
+
+	rec.unblock()
+	waitForBatch(t, rec, 1, 2*time.Second)
+	assert.Equal(t, [][]uint64{{1}}, rec.batchesSnapshot(), "only the in-flight batch may reach the hub")
+}
+
+// TestBatcher_CloseUnderConcurrentDeliver pins the shutdown invariant: a
+// delivery racing Close is never lost and never counted twice, whether it
+// lands before the flag flip (buffered, drained by the flusher or the sweep)
+// or after it (immediate). It also exercises the Add/Wait race under -race.
+func TestBatcher_CloseUnderConcurrentDeliver(t *testing.T) {
+	const total = 400
+	b, rec := newBatcherHarness(t, config.BatchingSettings{
+		MaxDelay: 3 * time.Millisecond, MaxMessages: 8, MaxBatchBytes: 64 * 1024,
+		MinSubscribers: 1, IdleReap: 20 * time.Millisecond,
+	})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := uint64(1); i <= total; i++ {
+			_ = b.Deliver("game.room1", pub(i, 8))
+		}
+	}()
+	// Close mid-stream: some deliveries are buffered, the rest arrive after
+	// the barrier and must fall through to the immediate path.
+	time.Sleep(time.Millisecond)
+	b.Close()
+	<-done
+
+	counts := rec.offsetCounts()
+	for i := uint64(1); i <= total; i++ {
+		if counts[i] != 1 {
+			t.Fatalf("offset %d delivered %d times, want exactly once", i, counts[i])
+		}
+	}
 }
 
 // TestBatcher_EndToEndThroughBroker pins the production wiring: NewNode with

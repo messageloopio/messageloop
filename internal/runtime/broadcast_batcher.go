@@ -16,6 +16,7 @@ package runtime
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/messageloopio/messageloop/internal/config"
@@ -54,6 +55,13 @@ type publicationBatcher struct {
 	// closeOnce keeps Close idempotent: a double Shutdown (or a test
 	// cleanup after an explicit Close) must not panic on the done channel.
 	closeOnce sync.Once
+	// closed turns Close into a barrier: once set, Deliver stops buffering
+	// (it goes straight to the immediate path) and accumulatorFor refuses to
+	// create new accumulators. Without it a delivery arriving between Close
+	// and the broker's own shutdown would add a fresh accumulator — and its
+	// wg.Add would race the wg.Wait inside Close, which sync.WaitGroup
+	// forbids (it panics once a Wait has returned).
+	closed atomic.Bool
 }
 
 // newPublicationBatcher builds the batcher for a node. The node must have
@@ -76,6 +84,15 @@ func newPublicationBatcher(node *Node, settings config.BatchingSettings) *public
 // it serially per channel, so per-channel state needs no synchronization
 // beyond the accumulator's own.
 func (b *publicationBatcher) Deliver(ch string, pub *Publication) error {
+	// Once the batcher is closing, buffering is off: the accumulators are
+	// being drained and no new ones may be created. The immediate path keeps
+	// the publication (nothing is dropped); a message that crosses the
+	// shutdown boundary can reach the wire ahead of a batch still being
+	// broadcast, but the process is exiting and clients recover the gap
+	// through history catch-up on resume.
+	if b.closed.Load() {
+		return b.immediate(ch, pub)
+	}
 	// Transient publications (presence join/leave, offset 0) keep their
 	// low-latency path; they are also not resumable, so batching buys them
 	// nothing.
@@ -100,7 +117,12 @@ func (b *publicationBatcher) Deliver(ch string, pub *Publication) error {
 		}
 		return b.immediate(ch, pub)
 	}
-	return b.accumulatorFor(ch).append(pub)
+	acc := b.accumulatorFor(ch)
+	if acc == nil {
+		// Close won the race between the closed check above and the lookup.
+		return b.immediate(ch, pub)
+	}
+	return acc.append(pub)
 }
 
 // enabledFor resolves the channel policy override; the batcher only exists
@@ -122,16 +144,24 @@ func (b *publicationBatcher) lookup(ch string) *channelAccumulator {
 // accumulatorFor returns the channel's accumulator, creating its flusher
 // goroutine on first use. Only channels above the subscriber threshold get
 // this far, so the map stays small; idle accumulators reap themselves.
+// It returns nil once the batcher is closed: the caller must then take the
+// immediate path rather than buffer into an accumulator nobody will drain.
 func (b *publicationBatcher) accumulatorFor(ch string) *channelAccumulator {
 	b.mu.Lock()
-	acc, ok := b.accs[ch]
-	if !ok {
-		acc = newChannelAccumulator(b, ch)
-		b.accs[ch] = acc
-		b.wg.Add(1)
-		go acc.run()
+	defer b.mu.Unlock()
+	if acc, ok := b.accs[ch]; ok {
+		return acc
 	}
-	b.mu.Unlock()
+	// Re-check under b.mu. Close flips closed before it snapshots and waits,
+	// so either this Add happens-before that Wait (the mutex orders them) or
+	// closed is visible here and we refuse to create the accumulator.
+	if b.closed.Load() {
+		return nil
+	}
+	acc := newChannelAccumulator(b, ch)
+	b.accs[ch] = acc
+	b.wg.Add(1)
+	go acc.run()
 	return acc
 }
 
@@ -145,15 +175,39 @@ func (b *publicationBatcher) removeAccumulator(ch string, acc *channelAccumulato
 	}
 }
 
-// Close flushes every accumulator one last time and stops the flushers. It
-// bounds the wait: a final flush still fighting the 10s broadcast write
+// Close stops the batcher and flushes every accumulator one last time. It
+// is a barrier, not just a signal: see closed for why the flag is flipped
+// before the flushers are stopped.
+//
+// The wait is bounded: a final flush still fighting the 10s broadcast write
 // budget is abandoned, and whatever it carried is recovered by clients
-// through history catch-up after the restart — the same semantics as
-// today's process exit. The post-wait sweep drains a race window: an append
-// that slipped past its flusher's shutdown branch would otherwise sit in a
-// buffer nobody reads.
-func (b *publicationBatcher) Close() {
+// through history catch-up after the restart — the same semantics as today's
+// process exit. The post-wait sweep drains an append that slipped past its
+// flusher's shutdown branch; it never broadcasts over an in-flight one (see
+// flushAbandoned).
+//
+// The return value counts channels whose buffered messages were abandoned
+// for that reason, so the caller can log them instead of losing the fact
+// silently.
+func (b *publicationBatcher) Close() int {
+	// Flip the flag first: accumulatorFor re-checks it under b.mu, so no
+	// wg.Add can land after the wg.Wait below.
+	b.closed.Store(true)
 	b.closeOnce.Do(func() { close(b.done) })
+
+	// Barrier: the mutex is what makes closed-before-Wait airtight. Any
+	// accumulatorFor that already read the old flag finishes its wg.Add
+	// before this critical section ends, and every later one observes closed
+	// and returns nil — so no Add can overlap the Wait below, which
+	// sync.WaitGroup forbids. Snapshotting here is enough: a closed batcher
+	// creates no accumulators, so the set can only shrink from now on.
+	b.mu.Lock()
+	accs := make([]*channelAccumulator, 0, len(b.accs))
+	for _, acc := range b.accs {
+		accs = append(accs, acc)
+	}
+	b.mu.Unlock()
+
 	finished := make(chan struct{})
 	go func() {
 		b.wg.Wait()
@@ -163,15 +217,13 @@ func (b *publicationBatcher) Close() {
 	case <-finished:
 	case <-time.After(batchCloseWaitTimeout):
 	}
-	b.mu.Lock()
-	accs := make([]*channelAccumulator, 0, len(b.accs))
-	for _, acc := range b.accs {
-		accs = append(accs, acc)
-	}
-	b.mu.Unlock()
+	abandoned := 0
 	for _, acc := range accs {
-		acc.flush(batchTriggerShutdown)
+		if acc.flushAbandoned() {
+			abandoned++
+		}
 	}
+	return abandoned
 }
 
 // --- metrics helpers (all nil-safe: tests build nodes without metrics) ---
@@ -379,6 +431,38 @@ func (a *channelAccumulator) flush(trigger string) {
 	a.cond.Broadcast()
 	a.mu.Unlock()
 	a.batch.observeBatch(trigger, len(buf), byteCount, time.Since(start))
+}
+
+// flushAbandoned drains what a stopped flusher left buffered, and is the
+// only writer Close's sweep may run. It refuses to broadcast while a
+// broadcast for this channel is still in flight: two concurrent fan-outs on
+// one channel would interleave on the wire — the ordering guarantee the whole
+// batching layer is built on — and those messages are recoverable through
+// history catch-up anyway. Reports whether messages were left behind.
+func (a *channelAccumulator) flushAbandoned() bool {
+	a.mu.Lock()
+	if len(a.buf) == 0 {
+		a.mu.Unlock()
+		return false
+	}
+	if a.inFlight > 0 {
+		pending := a.bytes
+		a.bytes = 0
+		a.buf = nil
+		a.mu.Unlock()
+		a.batch.addPending(-pending)
+		return true
+	}
+	buf := a.buf
+	a.buf = nil
+	byteCount := a.bytes
+	a.bytes = 0
+	a.mu.Unlock()
+
+	start := time.Now()
+	_ = a.batch.broadcast(a.ch, buf)
+	a.batch.observeBatch(batchTriggerShutdown, len(buf), byteCount, time.Since(start))
+	return false
 }
 
 // close marks the accumulator closed and wakes everyone: blocked appends

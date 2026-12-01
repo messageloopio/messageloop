@@ -88,6 +88,14 @@ type redisBroker struct {
 	// deliverMu → subMu order is untouched.
 	degradedMu sync.Mutex
 	degraded   map[string]struct{}
+	// degradedCount mirrors len(degraded) for the lock-free fast path in
+	// clearDegraded: every publication on the data plane calls it, and taking
+	// a global mutex there serialises all delivery workers for nothing on a
+	// healthy bus. Always written under degradedMu, right after the map
+	// changes; a reader that sees a stale non-zero value just takes the lock
+	// and finds nothing, and the one stale-zero window right after a mark
+	// self-heals on the next publication.
+	degradedCount atomic.Int64
 
 	// deliveryActive is true once the handler worker pool is running (see
 	// startDeliveryWorkers). Before Start, deliverOnce dispatches inline.
