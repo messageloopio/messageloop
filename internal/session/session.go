@@ -71,7 +71,7 @@ var (
 type Session struct {
 	mu   sync.RWMutex
 	ctx  context.Context
-	user string // 用户 ID
+	user string // authenticated user ID, empty before connect
 	// namespace is the multi-tenant scope resolved at connect time (auth
 	// proxy UserInfo.namespace, falling back to the static server.namespace).
 	// Every client-visible channel must live under it ("ns:topic"); the

@@ -227,6 +227,11 @@ func requireCommandBusRedis(t *testing.T) config.RedisConfig {
 		Addr:     redisCfg.Addr,
 		Password: redisCfg.Password,
 		DB:       redisCfg.DB,
+		// Absence detection must be fast: a local connection-refused with the
+		// default retry policy costs ~1.7s of backoff, and every integration
+		// test in the package pays it before skipping.
+		DialTimeout: 200 * time.Millisecond,
+		MaxRetries:  -1,
 	})
 	t.Cleanup(func() {
 		_ = client.Close()

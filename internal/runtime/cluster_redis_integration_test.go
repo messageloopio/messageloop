@@ -681,7 +681,15 @@ func requireClusterRedis(t *testing.T, db int) config.RedisConfig {
 		ReadTimeout:  "2s",
 		WriteTimeout: "2s",
 	}
-	client := redis.NewClient(&redis.Options{Addr: redisCfg.Addr, Password: redisCfg.Password, DB: redisCfg.DB})
+	client := redis.NewClient(&redis.Options{
+		Addr:     redisCfg.Addr,
+		Password: redisCfg.Password,
+		DB:       redisCfg.DB,
+		// Fast absence detection: with the default retry policy a local
+		// connection-refused burns ~1.7s of backoff before the suite can skip.
+		DialTimeout: 200 * time.Millisecond,
+		MaxRetries:  -1,
+	})
 	t.Cleanup(func() { _ = client.Close() })
 
 	pingCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

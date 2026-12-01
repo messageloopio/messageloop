@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"hash/fnv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1377,4 +1378,18 @@ func TestHub_SessionsByUser(t *testing.T) {
 	// Removed sessions disappear from the lookup.
 	require.True(t, h.RemoveSessionIfMatches("session-a-1", clientA))
 	assert.Len(t, h.SessionsByUser("", "user-a"), 1)
+}
+
+// TestHub_IndexMatchesFNV1a pins the sharding contract: index() inlines the
+// FNV-1a loop to avoid a per-lookup heap allocation, so it must keep
+// producing exactly the buckets hash/fnv would.
+func TestHub_IndexMatchesFNV1a(t *testing.T) {
+	for _, s := range []string{"", "a", "chat.room1", "acme:chat.**", "x.y.z", "日本:チャット"} {
+		for _, buckets := range []int{1, 2, 64, 16384} {
+			h := fnv.New64a()
+			_, _ = h.Write([]byte(s))
+			want := int(h.Sum64() % uint64(buckets))
+			require.Equalf(t, want, index(s, buckets), "index(%q, %d)", s, buckets)
+		}
+	}
 }

@@ -36,11 +36,11 @@
 
 - **Imports**: Group into three sections separated by blank lines: Standard Library, Third-Party, and Local.
   - Use aliases for generated protobuf packages (e.g., `clientpb`, `sharedpb`) to avoid naming conflicts.
-- **Error Handling**: Use typed `Disconnect` errors (range 3000-3513) for intentional connection termination.
+- **Error Handling**: Use typed `Disconnect` errors (range 3000-3514) for intentional connection termination.
   - Wrap errors with `fmt.Errorf("context: %w", err)` for chaining.
 - **Concurrency**: Use `sync.Mutex` or `sync.RWMutex` embedded by value in structs.
 - **Naming**:
-  - Exported: PascalCase (e.g., `NewClientSession`)
+  - Exported: PascalCase (e.g., `NewClient`, `Session`)
   - Private: camelCase (e.g., `client`, `session`)
   - Interfaces: Capability-based (e.g., `Marshaler`, `Transport`)
 - **Testing**:

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"hash/fnv"
 	"sort"
 	"sync"
 	"time"
@@ -148,13 +147,24 @@ func (h *Hub) removeWildcardSub(ch string, c *Session) (bool, bool) {
 }
 
 // index chooses bucket number in range [0, numBuckets).
+// The FNV-1a hash is inlined: fnv.New64a() returns an interface, so it
+// escapes to the heap on every lookup, and this runs on every
+// subscribe/unsubscribe/fan-out bucket selection. Same constants as
+// hash/fnv.
 func index(s string, numBuckets int) int {
 	if numBuckets == 1 {
 		return 0
 	}
-	hash := fnv.New64a()
-	_, _ = hash.Write([]byte(s))
-	return int(hash.Sum64() % uint64(numBuckets))
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	h := uint64(offset64)
+	for i := 0; i < len(s); i++ {
+		h ^= uint64(s[i])
+		h *= prime64
+	}
+	return int(h % uint64(numBuckets))
 }
 
 type connShard struct {

@@ -102,7 +102,7 @@ type Runtime interface {
 	RequireAuth() bool
 	Heartbeat() *HeartbeatManager
 
-	// 连接与订阅编排
+	// connection and subscription orchestration
 	AddClient(c *Session) error
 	AddSubscription(ctx context.Context, ch string, sub Subscriber) error
 	RemoveSubscription(ch string, c *Session) error

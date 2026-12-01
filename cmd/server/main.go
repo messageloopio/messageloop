@@ -15,6 +15,7 @@ import (
 	"github.com/lynxland/lynx/contrib/registry-redis"
 	"github.com/lynxland/lynx/contrib/zap"
 	lynxhttp "github.com/lynxland/lynx/server/http"
+	"github.com/lynxland/x/log"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -225,7 +226,8 @@ func setupCluster(cfg *config.Config, node *runtime.Node, metrics *mlmetrics.Met
 		return nil, fmt.Errorf("allocate cluster node_epoch: %w", err)
 	}
 	opts.IncarnationID = cluster.FormatNodeEpoch(epoch)
-	slog.Info("allocated cluster node epoch", "node_id", opts.NodeID, "incarnation_id", opts.IncarnationID, "node_epoch", epoch)
+	log.InfoContext(context.Background(), "allocated cluster node epoch",
+		"node_id", opts.NodeID, "incarnation_id", opts.IncarnationID, "node_epoch", epoch)
 
 	// The command-bus HMAC key comes only from node configuration; a
 	// misconfigured or unreadable key must refuse startup rather than run an

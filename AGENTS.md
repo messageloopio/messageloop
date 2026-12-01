@@ -75,7 +75,7 @@ import (
 
 ### Naming Conventions
 
-- **Exported types/functions/constants**: PascalCase (e.g., `NewClientSession`, `EncodingTypeJSON`)
+- **Exported types/functions/constants**: PascalCase (e.g., `NewClient`, `Session`, `Disconnect`)
 - **Unexported variables/fields**: camelCase (e.g., `client`, `session`, `heartbeatCancel`)
 - **Interfaces**: Simple names describing capability (e.g., `Broker`, `Transport`, `Marshaler`, `Matcher`)
 - **Errors**: `Disconnect` type with typed codes (e.g., `DisconnectBadRequest`, `DisconnectStale`)
@@ -93,14 +93,14 @@ import (
 ### Types and Structs
 
 - Use `type X struct { ... }` for structs
-- Use `type EncodingType int` with iota-based constants for enums
+- Use `type X int` with iota-based constants for enums (the server has no `EncodingType`; the Go SDK's `EncodingType` is SDK-local)
 - Use `type MyFunc func()` for function types
 - Embed `sync.Mutex` or `sync.RWMutex` by value for struct-level locking
 - Use package-level documentation for exported types
 
 ### Function Organization
 
-- Receiver methods grouped by type: `(c *ClientSession)`, `(h *Hub)`
+- Receiver methods grouped by type: `(c *Session)`, `(h *Hub)`
 - Put related private helpers below their public counterparts
 - Keep functions focused and under ~100 lines when possible
 - Use options pattern for optional parameters (see `PublishOption`, `WithClientInfo`)
