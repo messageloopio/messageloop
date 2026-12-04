@@ -1255,8 +1255,10 @@ func newBlockedWorkerBroker(t *testing.T, metrics *metrics.Metrics) (b *redisBro
 // buffer-full contract: with the channel's worker queue full, an occupancy
 // event is dropped without blocking (counted in live_drop_total, Warn-logged,
 // channel marked degraded, gauge synced), while a publication on the same
-// channel keeps its blocking backpressure semantics and clears the degraded
-// mark once its enqueue completes.
+// channel keeps its blocking backpressure semantics. The degraded mark is
+// cleared by a healthy live delivery (handleLivePublication), not by the
+// enqueue itself (P0-2): the publication that evidences a seq jump must not
+// clear the mark it just set.
 func TestRedisBroker_DispatchOccupancy_DropsWhenQueueFull(t *testing.T) {
 	logs := captureSlog(t)
 	metrics := metrics.NewMetrics(prometheus.NewRegistry())
@@ -1299,8 +1301,8 @@ func TestRedisBroker_DispatchOccupancy_DropsWhenQueueFull(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 
-	// Drain the worker: the blocked enqueue completes and the channel's next
-	// successful enqueue clears the degraded mark.
+	// Drain the worker: the blocked enqueue completes. The enqueue itself no
+	// longer clears the degraded mark (P0-2): a healthy live delivery does.
 	release()
 	require.Eventually(t, func() bool {
 		select {
@@ -1310,9 +1312,16 @@ func TestRedisBroker_DispatchOccupancy_DropsWhenQueueFull(t *testing.T) {
 			return false
 		}
 	}, 2*time.Second, 10*time.Millisecond, "the blocked publication must enqueue once the queue drains")
-	require.False(t, isDegraded(b, ch), "a successful publication enqueue must clear the degraded mark")
-	require.Equal(t, float64(0), testutil.ToFloat64(metrics.LiveDegradedChannels))
+	require.True(t, isDegraded(b, ch),
+		"an enqueue alone must not clear the degraded mark; a healthy live delivery does")
+	require.Equal(t, float64(1), testutil.ToFloat64(metrics.LiveDegradedChannels))
 	require.Eventually(t, func() bool { return len(b.deliverChans[idx]) == 0 }, 2*time.Second, 10*time.Millisecond)
+
+	// The next healthy live delivery clears the mark: no seq jump on the
+	// message, so the delivery proves the channel recovered.
+	b.handleLivePublication(ch, &redisMessage{Type: messageTypePublication, Seq: 0}, 0)
+	require.False(t, isDegraded(b, ch), "a healthy live delivery must clear the degraded mark")
+	require.Equal(t, float64(0), testutil.ToFloat64(metrics.LiveDegradedChannels))
 }
 
 // TestRedisBroker_DegradedClearedOnOccupancyEnqueue verifies the D4 clearing
@@ -1422,4 +1431,76 @@ func TestRedisBroker_ClearDegradedFastPath(t *testing.T) {
 	b.clearDegraded("ch")
 	require.False(t, isDegraded(b, "ch"))
 	require.Equal(t, int64(0), b.degradedCount.Load(), "the counter must mirror the map")
+}
+
+// TestRedisBroker_DeliverOnce_ReorderEvidenceCounted pins the P0-2
+// observability fix: a publication arriving with a strictly lower offset
+// than the delivery cursor is reorder evidence (a same-offset live vs
+// catch-up race compares equal and stays an uncounted dedupe), so it must
+// bump live_reorder_total and log a warning instead of vanishing.
+func TestRedisBroker_DeliverOnce_ReorderEvidenceCounted(t *testing.T) {
+	m := metrics.NewMetrics(prometheus.NewRegistry())
+	b := newTestRedisBroker()
+	b.SetMetrics(m)
+	var mu sync.Mutex
+	var delivered []uint64
+	b.handler = func(_ string, pub *stream.Publication) error {
+		mu.Lock()
+		delivered = append(delivered, pub.Offset)
+		mu.Unlock()
+		return nil
+	}
+
+	b.deliverOnce("ch", &stream.Publication{Offset: 5, Seq: 5})
+	b.deliverOnce("ch", &stream.Publication{Offset: 7, Seq: 7})
+	require.Equal(t, float64(0), testutil.ToFloat64(m.LiveReorderTotal))
+
+	// Same-offset redelivery (the live vs catch-up race): still deduped,
+	// still not counted as reorder evidence.
+	b.deliverOnce("ch", &stream.Publication{Offset: 7, Seq: 7})
+	require.Equal(t, float64(0), testutil.ToFloat64(m.LiveReorderTotal))
+
+	// Strictly lower offset: reorder evidence.
+	logs := captureSlog(t)
+	b.deliverOnce("ch", &stream.Publication{Offset: 6, Seq: 6})
+	require.Equal(t, float64(1), testutil.ToFloat64(m.LiveReorderTotal))
+	require.Equal(t, 1, logs.count(slog.LevelWarn, "arrived out of order"))
+
+	mu.Lock()
+	require.Equal(t, []uint64{5, 7}, delivered, "the reordered publication must be dropped from delivery")
+	mu.Unlock()
+}
+
+// TestRedisBroker_HandleLivePublication_SeqJumpKeepsDegraded pins the P0-2
+// degraded-state placement: the publication that itself evidences a seq
+// jump must not clear the degraded mark it just set. Before the fix the
+// mark set by the jump detection was immediately cleared by the same
+// message's dispatch, so live_degraded_channels never showed publish-side
+// loss.
+func TestRedisBroker_HandleLivePublication_SeqJumpKeepsDegraded(t *testing.T) {
+	m := metrics.NewMetrics(prometheus.NewRegistry())
+	b := newTestRedisBroker()
+	b.SetMetrics(m)
+	b.handler = func(string, *stream.Publication) error { return nil }
+
+	// Baseline: offset 1 / seq 2 delivered healthy.
+	b.handleLivePublication("ch", &redisMessage{Type: messageTypePublication, Seq: 2}, 1)
+	require.False(t, isDegraded(b, "ch"))
+
+	// A jump (seq 7 skips 3..6) marks the channel degraded...
+	b.handleLivePublication("ch", &redisMessage{Type: messageTypePublication, Seq: 7}, 2)
+	require.Equal(t, float64(4), testutil.ToFloat64(m.LiveDropTotal), "seq 7 with baseline 2 counts the skipped 3..6")
+	require.True(t, isDegraded(b, "ch"), "a seq jump is buffer-overflow evidence: the channel is degraded (D4)")
+	require.Equal(t, float64(1), testutil.ToFloat64(m.LiveDegradedChannels))
+
+	// ...and the jump-carrying message itself must NOT clear the mark on
+	// its own delivery (this is the P0-2 regression pin: the pre-fix
+	// dispatch cleared it immediately after the detection set it).
+	require.True(t, isDegraded(b, "ch"),
+		"the publication that evidenced the loss must not declare the channel healthy again")
+
+	// The next healthy delivery clears the mark.
+	b.handleLivePublication("ch", &redisMessage{Type: messageTypePublication, Seq: 8}, 3)
+	require.False(t, isDegraded(b, "ch"), "a subsequent healthy delivery clears the degraded mark")
+	require.Equal(t, float64(0), testutil.ToFloat64(m.LiveDegradedChannels))
 }

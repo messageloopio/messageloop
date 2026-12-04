@@ -243,8 +243,17 @@ Every recover=true channel ends with exactly one `RecoverComplete`:
   the policy `recover_limit`); the client may issue another `recover` from
   `position`.
 - `gap=true` + `gap_reason` — History reported a gap
-  (`HEAD_TRIMMED` / `EMPTY_EXPIRED` / `EPOCH_RESET`): the client cannot
-  prove it is caught up, so the recovery is reported truncated, never OK.
+  (`HEAD_TRIMMED` / `EMPTY_EXPIRED` / `EPOCH_RESET`): the replayed range is
+  the newest contiguous run the server could serve, so the client cannot
+  assume full coverage of the channel. `truncated` is orthogonal and
+  answers a different question — whether the batch hit the cap, i.e. more
+  pages may exist after `position`. The two combine per cause: an epoch
+  reset that filled the batch is reported as both `gap=true` (the cursor's
+  generation is gone) and `truncated=true` (page the rest from
+  `position`); a gap that served fewer than the cap means the missing range
+  is no longer recoverable from history, so `truncated` stays false and
+  re-paging would be pointless. A full batch always reports
+  `truncated=true`, including after an epoch reset.
 - `error.code=RECOVER_FAILED` — the broker history read failed. The
   subscription **stays active**: a history hiccup never disconnects the
   client or revokes the subscription.

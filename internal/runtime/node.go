@@ -918,17 +918,27 @@ func (n *Node) MaxMessageSize() int {
 	return DefaultMaxMessageSize
 }
 
+// surveyCommandBudgetMargin adds RTT and processing headroom on top of the
+// 2×timeout a cluster survey needs: the remote nodes start their own
+// localSurvey only after receiving the broadcast command, so their replies
+// land at roughly T+ε after the command is sent.
+const surveyCommandBudgetMargin = 2 * time.Second
+
 // Survey sends a request to all subscribers of a channel and collects responses.
+//
+// In cluster mode the broadcast is sent first and the local collection runs
+// concurrently with it. The remote nodes only begin their own localSurvey
+// once the command arrives (~T from now, since the sender's localSurvey also
+// waits up to T), so serializing the broadcast after the local wait pushed
+// every remote reply past the sender's fixed command budget and the real
+// answers were replaced by UNKNOWN_FINAL_STATE error entries (P0-1). With
+// both phases in parallel the replies arrive well inside the sender's
+// budget of 2T + margin; when the caller passes no deadline that budget is
+// applied here (ensureCommandTimeout adopts it).
 func (n *Node) Survey(ctx context.Context, channel string, payload []byte, timeout time.Duration) ([]*SurveyResult, error) {
 	if !n.ClusterEnabled() {
 		return n.localSurvey(ctx, channel, payload, timeout)
 	}
-
-	localResults, err := n.localSurvey(ctx, channel, payload, timeout)
-	if err != nil {
-		return nil, err
-	}
-	annotateSurveyResults(localResults, n.ClusterNodeID(), n.ClusterIncarnationID())
 
 	metadata := map[string]string{}
 	if timeout > 0 {
@@ -936,19 +946,46 @@ func (n *Node) Survey(ctx context.Context, channel string, payload []byte, timeo
 	}
 	metadata[ClusterCommandMetaExcludeSelf] = "true"
 
-	results, err := n.clusterCommandBus().BroadcastCommand(ctx, &ClusterCommand{
-		Type:     ClusterCommandSurvey,
-		Channel:  channel,
-		Payload:  payload,
-		Metadata: metadata,
-	})
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 2*timeout+surveyCommandBudgetMargin)
+		defer cancel()
+	}
+
+	type broadcastOutcome struct {
+		results []*ClusterCommandResult
+		err     error
+	}
+	broadcastCh := make(chan broadcastOutcome, 1)
+	go func() {
+		results, err := n.clusterCommandBus().BroadcastCommand(ctx, &ClusterCommand{
+			Type:     ClusterCommandSurvey,
+			Channel:  channel,
+			Payload:  payload,
+			Metadata: metadata,
+		})
+		broadcastCh <- broadcastOutcome{results: results, err: err}
+	}()
+
+	localResults, err := n.localSurvey(ctx, channel, payload, timeout)
 	if err != nil {
 		return nil, err
 	}
+	annotateSurveyResults(localResults, n.ClusterNodeID(), n.ClusterIncarnationID())
 
 	aggregated := append(make([]*SurveyResult, 0, len(localResults)), localResults...)
-	for _, result := range results {
-		aggregated = append(aggregated, expandClusterSurveyResults(result)...)
+	outcome := <-broadcastCh
+	if outcome.err != nil {
+		// A broadcast failure must not discard the local answers: report
+		// what was collected and surface the failure in the logs (P0-1).
+		// The remote outcome is unknowable either way — the previous
+		// behavior dropped the real local answers instead.
+		log.WarnContext(ctx, "cluster survey broadcast failed; returning local results only",
+			"channel", channel, "local_results", len(localResults), "error", outcome.err)
+	} else {
+		for _, result := range outcome.results {
+			aggregated = append(aggregated, expandClusterSurveyResults(result)...)
+		}
 	}
 	sortSurveyResults(aggregated)
 	return aggregated, nil

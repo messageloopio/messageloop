@@ -33,6 +33,7 @@ import type {
   PresenceInfo as PresenceInfoPB,
   SurveyAnswer as SurveyAnswerPB,
   GapNotice as GapNoticePB,
+  RecoverComplete as RecoverCompletePB,
   Subscription,
 } from "../proto/messageloop/client/v2/service_pb";
 import type { Payload, Metadata } from "../proto/messageloop/shared/v2/types_pb";
@@ -45,6 +46,7 @@ import type {
   PresenceInfo,
   SurveyAnswer,
   GapNotice,
+  RecoveryCompleteInfo,
 } from "../client/types";
 
 import {
@@ -502,6 +504,22 @@ export function gapNoticeFromPB(notice: GapNoticePB): GapNotice {
     gapReason: notice.gapReason,
     streamEpoch: notice.position?.streamEpoch ?? "",
     offset: notice.position?.offset,
+  };
+}
+
+/**
+ * Convert a protocol RecoverComplete to the SDK type (P0-3). The outcome
+ * (truncated/gap/gap_reason) is surfaced to the application; an unset
+ * position offset stays undefined (never 0).
+ */
+export function recoveryCompleteFromPB(rc: RecoverCompletePB): RecoveryCompleteInfo {
+  return {
+    channel: rc.channel,
+    truncated: rc.truncated,
+    gap: rc.gap,
+    gapReason: rc.gapReason,
+    streamEpoch: rc.position?.streamEpoch ?? "",
+    offset: rc.position?.offset,
   };
 }
 

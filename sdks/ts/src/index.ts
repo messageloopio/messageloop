@@ -18,6 +18,7 @@ export type {
   PresenceSnapshot,
   SurveyAnswer,
   GapNotice,
+  RecoveryCompleteInfo,
 } from "./client/types";
 
 // Transport exports

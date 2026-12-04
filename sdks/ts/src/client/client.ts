@@ -13,6 +13,7 @@ import type {
   PresenceSnapshot,
   SurveyAnswer,
   GapNotice,
+  RecoveryCompleteInfo,
 } from "./types";
 
 import { WebSocketTransport } from "../transport/websocket";
@@ -38,6 +39,7 @@ import {
   presenceSnapshotFromPB,
   surveyAnswerFromPB,
   gapNoticeFromPB,
+  recoveryCompleteFromPB,
 } from "../message";
 
 /**
@@ -136,6 +138,10 @@ export class MessageLoopClient implements IClient {
 
   // Catch-up gap notice handler (C6)
   private gapNoticeHandler: ((notice: GapNotice) => void) | null = null;
+
+  // Per-channel recovery outcome handler (P0-3)
+  private recoveryHandler: ((info: RecoveryCompleteInfo) => void) | null =
+    null;
 
   // Presence query pending replies, keyed by the inbound message id
   private pendingPresence: Map<
@@ -482,10 +488,18 @@ export class MessageLoopClient implements IClient {
         // RecoverComplete echoes the authoritative position for exactly one
         // recovered channel: write it back so the next reconnect resumes from
         // the server-confirmed cursor. An unset position never creates or
-        // wipes a cursor ("0 means from the start" is forbidden).
+        // wipes a cursor ("0 means from the start" is forbidden). The
+        // outcome (truncated/gap/gap_reason) is dispatched to
+        // onRecoveryComplete (P0-3): dropping it left an uncoverable
+        // recovery invisible to the application.
         const rc = parsed.data;
-        if (rc && rc.channel && rc.position && rc.position.offset !== undefined) {
-          this.channelOffsets.set(rc.channel, rc.position.offset);
+        if (rc && rc.channel) {
+          if (rc.position && rc.position.offset !== undefined) {
+            this.channelOffsets.set(rc.channel, rc.position.offset);
+          }
+          if (this.recoveryHandler) {
+            this.recoveryHandler(recoveryCompleteFromPB(rc));
+          }
         }
         break;
       }
@@ -1550,6 +1564,16 @@ export class MessageLoopClient implements IClient {
    */
   onGapNotice(handler: (notice: GapNotice) => void): void {
     this.gapNoticeHandler = handler;
+  }
+
+  /**
+   * Register the handler for per-channel recovery outcomes (P0-3): one call
+   * per RecoverComplete the server sends after replaying a channel. Check
+   * gap (coverage not proven) and truncated (the batch hit the cap — more
+   * pages may be fetched from offset) to decide whether to re-recover.
+   */
+  onRecoveryComplete(handler: (info: RecoveryCompleteInfo) => void): void {
+    this.recoveryHandler = handler;
   }
 
   /**

@@ -330,12 +330,14 @@ func deliveryWorkerIndex(channel string) int {
 // blocks when the worker queue is full, applying backpressure to the consumer
 // loop (D4: publications are never dropped here — a full go-redis buffer is
 // the bounded loss point, counted via the dense-seq jump detection in
-// noteLiveSeqGap). A completed enqueue clears the channel's degraded mark.
+// noteLiveSeqGap). Degraded-state maintenance lives with the callers (P0-2):
+// the live path clears the mark only on a healthy delivery — the publication
+// that itself evidenced a seq jump must not clear what it just set — and the
+// catch-up path clears after a successful replay.
 // Before Start (unit tests, no worker pool) the handler runs inline.
 func (b *redisBroker) dispatch(channel string, pub *stream.Publication) {
 	if b.deliveryActive.Load() {
 		b.deliverChans[deliveryWorkerIndex(channel)] <- delivery{channel: channel, pub: pub}
-		b.clearDegraded(channel)
 		return
 	}
 	b.deliver(channel, pub)
@@ -548,8 +550,7 @@ func (b *redisBroker) runPubSub(ctx context.Context) error {
 				}
 				switch redisMsg.Type {
 				case messageTypePublication:
-					b.noteLiveSeqGap(channelName, redisMsg.Seq)
-					b.deliverOnce(channelName, messageToPublication(channelName, redisMsg, redisMsg.Offset))
+					b.handleLivePublication(channelName, redisMsg, redisMsg.Offset)
 				case messageTypeOccupancy:
 					// Occupancy has no stream offset: it must never go
 					// through deliverOnce or the publication handler. It is
@@ -623,6 +624,12 @@ func (b *redisBroker) catchUpMissed(ctx context.Context) {
 			// the entry's "s" field.
 			pub.Seq = streamEntrySeq(m)
 			b.deliverOnce(ch, pub)
+		}
+		// A successful catch-up replay heals the channel: pressure evidence
+		// from the previous connection does not survive a full replay (D4,
+		// P0-2 degraded-state placement).
+		if len(msgs) > 0 {
+			b.clearDegraded(ch)
 		}
 		notified := b.checkCatchUpSeqGap(ctx, ch, msgs, seqs[ch], last)
 		b.checkCatchUpGap(ctx, ch, msgs, last, notified)
@@ -751,13 +758,17 @@ func (b *redisBroker) newestStreamOffset(ctx context.Context, stream string) (ui
 // Legacy payloads (Seq 0, the C4 break-chain semantics) and the first
 // sequenced publication after a baseline reset (lastSeqs 0, e.g. right after
 // a reconnect catch-up) never count. A nil metrics object disables counting.
-func (b *redisBroker) noteLiveSeqGap(channel string, seq uint64) {
+// It reports whether a jump was detected, so the caller can keep the
+// degraded mark on the very publication that evidenced the loss (P0-2:
+// delivering one message must not declare the channel healthy again while
+// the jump it carried just marked it degraded).
+func (b *redisBroker) noteLiveSeqGap(channel string, seq uint64) bool {
 	if seq == 0 {
-		return
+		return false
 	}
 	metrics := b.getMetrics()
 	if metrics == nil {
-		return
+		return false
 	}
 	b.deliverMu.Lock()
 	b.subMu.RLock()
@@ -767,6 +778,22 @@ func (b *redisBroker) noteLiveSeqGap(channel string, seq uint64) {
 	if last > 0 && seq > last+1 {
 		metrics.LiveDropTotal.Add(float64(seq - last - 1))
 		b.markDegraded(channel, "publication_seq_gap")
+		return true
+	}
+	return false
+}
+
+// handleLivePublication runs the live publication path for one pub/sub
+// message: seq-gap detection, exactly-once delivery, then degraded-state
+// maintenance. A publication that itself evidenced a seq jump must not
+// clear the degraded mark it just set (P0-2) — the channel is missing
+// messages even though this one was delivered. A healthy publication clears
+// the mark on successful delivery (D4).
+func (b *redisBroker) handleLivePublication(channel string, redisMsg *redisMessage, offset uint64) {
+	jumped := b.noteLiveSeqGap(channel, redisMsg.Seq)
+	b.deliverOnce(channel, messageToPublication(channel, redisMsg, offset))
+	if !jumped {
+		b.clearDegraded(channel)
 	}
 }
 
@@ -794,6 +821,21 @@ func (b *redisBroker) deliverOnce(channel string, pub *stream.Publication) {
 	b.subMu.RUnlock()
 	if ok && last >= pub.Offset {
 		b.deliverMu.Unlock()
+		// A strictly lower offset than the delivery cursor is not the
+		// legitimate same-offset race between live delivery and reconnect
+		// catch-up (those compare equal): it is a publication whose PUBLISH
+		// landed after a higher offset's — PUBLISH/offset reorder evidence
+		// (P0-2). The atomic publish script makes that impossible for
+		// same-version nodes; count and log it so any recurrence
+		// (mixed-version rollout, external publisher) is visible instead of
+		// silently lost.
+		if last > pub.Offset {
+			if metrics := b.getMetrics(); metrics != nil {
+				metrics.LiveReorderTotal.Add(1)
+			}
+			log.WarnContext(context.Background(), "live bus: publication arrived out of order and was dropped (dedupe)",
+				"channel", channel, "offset", pub.Offset, "delivered_offset", last)
+		}
 		return
 	}
 	b.subMu.Lock()

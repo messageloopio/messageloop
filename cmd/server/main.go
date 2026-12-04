@@ -43,6 +43,7 @@ func main() {
 		if err := cfg.Validate(); err != nil {
 			return fmt.Errorf("invalid config: %w", err)
 		}
+		warnPlaceholderCredentials(cfg)
 
 		node := runtime.NewNode(&cfg.Server)
 		reg := prometheus.NewRegistry()
@@ -450,10 +451,11 @@ func newKCPServer(cfg *config.Config, node *runtime.Node) (*kcp.Server, error) {
 
 // newAdminServer builds the HTTP admin server component (health + metrics,
 // plus the registry directory API when registry discovery is enabled). When
-// server.http.auth_token is set, every endpoint requires a matching Bearer
-// token. A non-loopback bind without a token is a config.Validate error (G5
-// fail-closed startup gate), so no unauthenticated non-loopback bind can
-// reach runtime — the registry mutation endpoints lean on that same guard.
+// server.http.auth_token is set, every endpoint except /health requires a
+// matching Bearer token. A non-loopback bind without a token is a
+// config.Validate error (G5 fail-closed startup gate), so no
+// unauthenticated non-loopback bind can reach runtime — the registry
+// mutation endpoints lean on that same guard.
 func newAdminServer(cfg *config.Config, node *runtime.Node, reg *prometheus.Registry, registryDisc *registryredis.Client) *lynxhttp.Server {
 	adminAddr := cfg.Server.Http.Addr
 	if adminAddr == "" {
@@ -476,10 +478,41 @@ func newAdminServer(cfg *config.Config, node *runtime.Node, reg *prometheus.Regi
 	return lynxhttp.NewServer(handler, lynxhttp.WithAddr(adminAddr))
 }
 
+// warnPlaceholderCredentials logs a startup warning when a shipped
+// repository-public placeholder credential is still configured (P0-5). The
+// stock docker image boots with placeholders by design (an empty or missing
+// credential would fail Validate's fail-closed gates), so the deployment
+// must override them before the listeners are reachable; the warning makes
+// a forgotten override visible instead of silently shipping a superadmin
+// credential that is public in the repository.
+func warnPlaceholderCredentials(cfg *config.Config) {
+	for i, token := range cfg.Server.API.AuthTokens {
+		if strings.HasPrefix(token, "change-me") {
+			log.WarnContext(context.Background(),
+				"server.api.auth_tokens contains the repository placeholder token: anyone who can reach the Server API listener acts as superadmin — override it (MESSAGELOOP_SERVER_API_AUTH_TOKENS) before exposing the port",
+				"auth_tokens_index", i)
+		}
+	}
+	if strings.HasPrefix(cfg.Server.Http.AuthToken, "change-me") {
+		log.WarnContext(context.Background(),
+			"server.http.auth_token is the repository placeholder: anyone who can reach the admin HTTP listener can read metrics and mutate the registry — override it (MESSAGELOOP_SERVER_HTTP_AUTH_TOKEN)")
+	}
+}
+
 // bearerAuthHandler rejects requests without the exact Bearer token with
 // 401. The comparison is constant-time.
+//
+// Exactly /health is exempt: platform health probes and the image
+// HEALTHCHECK carry no credential, and the baked-in probe made every stock
+// container permanently unhealthy (P0-5). The endpoint reveals only the
+// broker/redis readiness booleans; /metrics and the /registry/ endpoints
+// stay behind the gate.
 func bearerAuthHandler(token string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		const prefix = "Bearer "
 		header := r.Header.Get("Authorization")
 		if !strings.HasPrefix(header, prefix) || subtle.ConstantTimeCompare([]byte(header[len(prefix):]), []byte(token)) != 1 {

@@ -38,8 +38,11 @@ COPY configs/docker.yaml /etc/messageloop/docker.yaml
 
 USER messageloop
 
-# 8080 health/metrics HTTP, 9080 WebSocket, 9090 client gRPC, 9091 Server API gRPC
-EXPOSE 8080 9080 9090 9091
+# 8080 health/metrics HTTP, 9080 WebSocket, 9090 client gRPC. The Server API
+# (9091) is deliberately not EXPOSEd: it carries superadmin credentials and
+# must only be published explicitly by the operator (P0-5). EXPOSE is what
+# `docker run -P` and most publish-all shortcuts act on.
+EXPOSE 8080 9080 9090
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]

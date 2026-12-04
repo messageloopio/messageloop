@@ -71,6 +71,13 @@ type Metrics struct {
 	SessionDualActivationSeconds prometheus.Histogram
 	OccupancyGenDiscards         prometheus.Counter
 	LiveDropTotal                prometheus.Counter
+	// LiveReorderTotal counts publications dropped by the live dedupe
+	// because a strictly higher offset was already delivered on the
+	// channel. Unlike a same-offset catch-up/live race (which compares
+	// equal), a strictly lower offset means the PUBLISH order diverged from
+	// the offset order — reorder evidence that must be ~0 with the atomic
+	// publish script (P0-2).
+	LiveReorderTotal             prometheus.Counter
 	LiveDegradedChannels         prometheus.Gauge
 	// Broadcast batching (server.broadcast): batch size by flush trigger,
 	// flush duration, buffered payload bytes, and how often the bounded
@@ -288,6 +295,11 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name:      "live_drop_total",
 			Help:      "Total number of live publications lost to dense-seq discontinuities (e.g. a full pub/sub buffer dropping messages silently).",
 		}),
+		LiveReorderTotal: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: "messageloop",
+			Name:      "live_reorder_total",
+			Help:      "Publications dropped by the live dedupe because a strictly higher offset was already delivered on the channel (PUBLISH/offset reorder evidence; must stay ~0 with the atomic publish script).",
+		}),
 		LiveDegradedChannels: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: "messageloop",
 			Name:      "live_degraded_channels",
@@ -371,6 +383,7 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 		m.SessionDualActivationSeconds,
 		m.OccupancyGenDiscards,
 		m.LiveDropTotal,
+		m.LiveReorderTotal,
 		m.LiveDegradedChannels,
 		m.ProxyServiceInstances,
 		m.ProxyServiceNoInstanceTotal,

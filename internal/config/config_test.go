@@ -356,6 +356,54 @@ func TestValidate_G5FailClosedStartupGate(t *testing.T) {
 	assert.NoError(t, cfg.Validate())
 }
 
+// TestValidate_G5EmptyHostIsNotLoopback pins the P0-4 fix: an empty host
+// (":9091", ":8080") is a wildcard bind listening on every interface, so the
+// G5 gates must treat it as non-loopback. The former implementation counted
+// it as loopback, letting ":9091" + allow_insecure and ":8080" without a
+// token pass Validate while exposing superadmin endpoints on every
+// interface.
+func TestValidate_G5EmptyHostIsNotLoopback(t *testing.T) {
+	// Server API: an empty host must fail the allow_insecure gate...
+	cfg := &Config{
+		Transport: validTransport(),
+		Server: Server{
+			API:       ServerAPI{Addr: ":9091", AllowInsecure: true},
+			Namespace: "dev",
+		},
+	}
+	assert.ErrorContains(t, cfg.Validate(), "server.api.allow_insecure requires a loopback server.api.addr")
+
+	// ...and must fail the three-way credential requirement with no tokens.
+	cfg.Server.API.AllowInsecure = false
+	assert.ErrorContains(t, cfg.Validate(), "server.api requires auth_tokens, a proxy entry with api_auth: true, or allow_insecure: true")
+
+	// Admin HTTP: an empty host without a token is rejected.
+	httpBase := func() *Config {
+		return &Config{
+			Transport: validTransport(),
+			Server:    validServer(),
+		}
+	}
+	cfg = httpBase()
+	cfg.Server.Http.Addr = ":8080"
+	cfg.Server.Http.AuthToken = ""
+	assert.ErrorContains(t, cfg.Validate(), "is a non-loopback bind and requires server.http.auth_token")
+
+	// With a token the wildcard admin bind passes.
+	cfg.Server.Http.AuthToken = "http-metrics-token-0123456789"
+	assert.NoError(t, cfg.Validate())
+
+	// The wildcard Server API bind with static tokens keeps passing.
+	cfg = &Config{
+		Transport: validTransport(),
+		Server: Server{
+			API:       ServerAPI{Addr: ":9091", AuthTokens: []string{"test-admin-token-0123456789"}},
+			Namespace: "dev",
+		},
+	}
+	assert.NoError(t, cfg.Validate())
+}
+
 func TestValidate_QUICOptionalWhenEmpty(t *testing.T) {
 	cfg := &Config{Transport: validTransport(), Server: validServer()}
 	assert.NoError(t, cfg.Validate())

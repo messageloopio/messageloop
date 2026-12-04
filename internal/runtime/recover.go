@@ -309,11 +309,16 @@ func (n *Node) recoverSubscription(
 	// never the plain cursor.
 	res.Offset, res.OffsetSet = lastOffset, lastSet
 
-	if epochReset {
-		res.Status = RecoverEpochReset
-	} else if len(historyPubs) == limit {
+	// Status order (P0-3): a full batch wins over RecoverEpochReset. An
+	// epoch reset that filled the batch leaves the rest of the new
+	// generation unreplayed, and the client must see truncated so it can
+	// page from the echoed position; the epoch reset itself still surfaces
+	// on the wire via gap_reason=GAP_REASON_EPOCH_RESET.
+	if len(historyPubs) == limit {
 		// Conservative: a full batch means the broker may have more.
 		res.Status = RecoverTruncated
+	} else if epochReset {
+		res.Status = RecoverEpochReset
 	} else if gap && len(historyPubs) == 0 {
 		// A gap with an empty batch means the client's cursor cannot be
 		// proven covered: never claim RecoverOK (that would be "pretending
@@ -364,6 +369,16 @@ func (n *Node) recoveryCursor(currentEpoch string, sub *clientpb.Subscription, s
 	// delivered offset for this session/channel, or skips to avoid flooding the
 	// full history on every re-subscribe.
 	if offset, set := offsetFrom(sub.Cursor); set {
+		// An epoch-tagged cursor from a previous history generation must not
+		// be applied to the new generation's offsets: offsets are re-numbered
+		// per generation, so the old cursor slices the new history at an
+		// arbitrary point while the wire reports a clean catch-up (P0-3). The
+		// Server API path rejects such positions outright and the resume path
+		// restarts from scratch; this path does the same. A cursor with no
+		// epoch (legacy client) keeps the hint semantics.
+		if cursorEpoch := sub.Cursor.GetStreamEpoch(); cursorEpoch != "" && currentEpoch != "" && cursorEpoch != currentEpoch {
+			return 0, false, true, 0, ""
+		}
 		return offset, true, false, offset + 1, ""
 	}
 	if delivered := n.deliveredOffset(c, sub.Channel); delivered > 0 {
@@ -499,6 +514,11 @@ func (n *Node) finishRecovery(ctx context.Context, c *Session, in *clientpb.Inbo
 			result = "truncated"
 		case RecoverFailed:
 			result = "failed"
+		case RecoverEpochReset:
+			// An epoch reset landing in "ok" made recovery_total report a
+			// clean catch-up for a recovery whose wire frame said
+			// gap=true/GAP_REASON_EPOCH_RESET (P0-3): give it its own label.
+			result = "epoch_reset"
 		}
 		n.metrics.RecoveryTotal.WithLabelValues(path, result).Inc()
 		n.metrics.RecoveryPublications.WithLabelValues(path).Observe(float64(res.pubCount))

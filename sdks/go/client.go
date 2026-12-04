@@ -204,6 +204,7 @@ type client struct {
 	presenceHandler         func(PresenceEvent)
 	presenceSnapshotHandler func(PresenceSnapshot)
 	gapNoticeHandler        func(GapNotice)
+	recoveryHandler         func(RecoveryComplete)
 	pendingRPC              map[string]*rpcPending
 	pendingRPCMu            sync.RWMutex
 	pendingAck              map[string]*ackPending // Publish id -> pending publish awaiting its PublishAck
@@ -814,7 +815,9 @@ func (c *client) handleSubscribeAck(ack *clientpb.SubscribeAck) {
 // server echoes after replaying a channel's recovery, so the next reconnect
 // resumes from the server-confirmed cursor. An unset position (fresh start
 // with an empty batch, or a skipped/failed channel) leaves the cursor
-// untouched: it is never treated as "0 means from the start".
+// untouched: it is never treated as "0 means from the start". The outcome is
+// also dispatched to the OnRecoveryComplete handler (P0-3): without it the
+// truncated/gap/gap_reason signals the server sends were silently dropped.
 func (c *client) handleRecoverComplete(complete *clientpb.RecoverComplete) {
 	if complete == nil || complete.GetChannel() == "" {
 		return
@@ -823,6 +826,12 @@ func (c *client) handleRecoverComplete(complete *clientpb.RecoverComplete) {
 		c.offsetMu.Lock()
 		c.channelOffsets[complete.GetChannel()] = off
 		c.offsetMu.Unlock()
+	}
+	c.handlerMu.RLock()
+	handler := c.recoveryHandler
+	c.handlerMu.RUnlock()
+	if handler != nil {
+		handler(recoveryCompleteFromPB(complete))
 	}
 }
 
@@ -1733,6 +1742,19 @@ func (c *client) OnPresenceSnapshot(fn func(PresenceSnapshot)) {
 func (c *client) OnGapNotice(fn func(GapNotice)) {
 	c.handlerMu.Lock()
 	c.gapNoticeHandler = fn
+	c.handlerMu.Unlock()
+}
+
+// OnRecoveryComplete sets the handler for per-channel recovery outcomes
+// (P0-3): after replaying a channel the server echoes one RecoverComplete
+// carrying truncated/gap/gap_reason, and this handler surfaces them to the
+// application. Check Gap (coverage not proven — see GapReason) and
+// Truncated (the batch hit the cap — more pages may be fetched from Offset)
+// to decide whether to re-recover. Without a handler the outcome is
+// silently ignored (the cursor still advances to the echoed position).
+func (c *client) OnRecoveryComplete(fn func(RecoveryComplete)) {
+	c.handlerMu.Lock()
+	c.recoveryHandler = fn
 	c.handlerMu.Unlock()
 }
 

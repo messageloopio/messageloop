@@ -120,7 +120,7 @@ curl -s http://127.0.0.1:8080/metrics | grep '^messageloop_'
 | 指标名 | 类型 | 标签 | 含义 |
 | --- | --- | --- | --- |
 | `messageloop_channel_policy_transient_forced_total` | counter | 无 | 客户端发布因频道策略（`transient_only` / `history=false`）被强制转为瞬时投递的次数 |
-| `messageloop_recovery_total` | counter | `path`（`connect`/`subscribe`）、`result`（`ok`/`truncated`/`failed`/`skipped`） | 频道恢复尝试次数，按路径与结果分类（internal/runtime/recover.go） |
+| `messageloop_recovery_total` | counter | `path`（`connect`/`subscribe`）、`result`（`ok`/`truncated`/`failed`/`skipped`/`epoch_reset`） | 频道恢复尝试次数，按路径与结果分类（internal/runtime/recover.go） |
 | `messageloop_recovery_publications` | histogram | `path` | 每次频道恢复交付的 publication 条数；桶为计数刻度 `[1..1000]`，不是时长刻度 |
 | `messageloop_recovery_truncated_total` | counter | `path` | 命中上限（请求级配额或策略 `recover_limit`）被截断的频道恢复次数 |
 | `messageloop_recovery_gap_total` | counter | `reason`（`head_trimmed`/`empty_expired`） | 恢复过程中观测到历史空洞的频道恢复次数 |

@@ -6,6 +6,8 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -213,13 +215,30 @@ func (r *apiAuthResolver) Verify(ctx context.Context, presented string) (authz.A
 
 	identity, entryTTL, verdict, verdictErr := r.verifyViaProxy(ctx, presented)
 
+	// A caller that gave up before the verdict arrived (RPC deadline shorter
+	// than the verifier's latency, client cancellation) says nothing about
+	// the verifier's health: recording it let any client open the global
+	// breaker with five cheap cancelled requests and hold every tenant's
+	// keys behind it for as long as the requests kept coming (P0-7).
+	// Complete the in-flight call so followers observe the outcome, but
+	// touch neither the verdict cache nor the error streak.
+	callerGone := ctx.Err() != nil
+	resultErr := verdictErr
+	if callerGone {
+		resultErr = ctx.Err()
+	}
+
 	r.mu.Lock()
 	call.identity = identity
-	call.err = verdictErr
-	call.allowed = verdict == verdictAllow
+	call.err = resultErr
+	call.allowed = verdict == verdictAllow && !callerGone
 	call.expireAt = now.Add(verdict.resolveTTL(entryTTL))
 	close(call.done)
 	delete(r.inFlight, key)
+	if callerGone {
+		r.mu.Unlock()
+		return authz.APIIdentity{}, resultErr
+	}
 	switch verdict {
 	case verdictAllow:
 		// The proxy answered definitively: the error streak and an open
@@ -317,6 +336,26 @@ func (r *apiAuthResolver) verifyViaProxy(ctx context.Context, presented string) 
 		RemoteAddr: remoteAddrFromContext(ctx),
 	})
 	if err != nil {
+		// Distinguish "the verifier answered with a rejection" from "the
+		// verifier is unreachable" (P0-7): a backend that expresses an
+		// unknown key through an error status (gRPC PermissionDenied /
+		// Unauthenticated / NotFound, HTTP 401/403) gave a definitive
+		// verdict — it must feed the deny path, not the global proxy-error
+		// breaker. Before this classification, five bogus keys rejected
+		// that way opened a 30s global breaker for every tenant.
+		if code := status.Code(err); code == codes.PermissionDenied || code == codes.Unauthenticated || code == codes.NotFound {
+			log.WarnContext(ctx, "server api key rejected by verifier",
+				"proxy", p.Name(), "key_id", unknownKeyID,
+				"error_code", code.String())
+			return authz.APIIdentity{}, 0, verdictDeny, errAPIKeyRejected
+		}
+		var httpErr *proxy.HTTPStatusError
+		if errors.As(err, &httpErr) && (httpErr.StatusCode == http.StatusUnauthorized || httpErr.StatusCode == http.StatusForbidden) {
+			log.WarnContext(ctx, "server api key rejected by verifier",
+				"proxy", p.Name(), "key_id", unknownKeyID,
+				"error_code", strconv.Itoa(httpErr.StatusCode))
+			return authz.APIIdentity{}, 0, verdictDeny, errAPIKeyRejected
+		}
 		log.WarnContext(ctx, "server api key verification failed: proxy unreachable",
 			"proxy", p.Name(), "error", err.Error())
 		return authz.APIIdentity{}, 0, verdictError, errProxyUnavailable

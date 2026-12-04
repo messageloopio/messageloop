@@ -9,6 +9,7 @@ import (
 	googlegrpc "google.golang.org/grpc"
 
 	"github.com/messageloopio/messageloop/internal/runtime"
+	"github.com/messageloopio/messageloop/internal/wire"
 	"github.com/messageloopio/messageloop/pkg/transport/grpc"
 	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
 	sharedpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/shared/v2"
@@ -244,4 +245,65 @@ func TestGRPC_ClientStream_DisconnectCleansUp(t *testing.T) {
 	// Verify we can still connect from conn (original dial)
 	_, connected := connectClientStream(t, conn, "still-alive")
 	require.NotEmpty(t, connected.GetSessionId())
+}
+
+// TestGRPC_ClientStream_ServerDisconnectEndsStream pins the P0-6 fix: a
+// server-initiated disconnect (fencing, takeover, slow consumer, idle
+// heartbeat) writes the disconnect envelope and must END the stream, not
+// just park the client in Recv until the peer hangs up. Before the fix the
+// client received the envelope and then blocked forever on the next Recv,
+// leaking the server handler goroutine and never entering the SDK reconnect
+// path.
+func TestGRPC_ClientStream_ServerDisconnectEndsStream(t *testing.T) {
+	ctx := context.Background()
+	node := runtime.NewNode(nil)
+	require.NoError(t, node.Run(ctx))
+	t.Cleanup(node.Shutdown)
+
+	server, err := grpc.PrepareClientServer(grpc.Options{Addr: "127.0.0.1:0"}, node)
+	require.NoError(t, err)
+	startPreparedServer(t, server)
+	conn := dialPreparedServer(t, server.Addr())
+
+	stream, err := clientpb.NewMessageLoopServiceClient(conn).MessageLoop(context.Background())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = stream.CloseSend() })
+
+	require.NoError(t, stream.Send(&clientpb.InboundMessage{
+		Id:       "conn",
+		Envelope: &clientpb.InboundMessage_Connect{Connect: &clientpb.Connect{Version: "2.0.0", ClientId: "server-disconnect-p06"}},
+	}))
+	out, err := stream.Recv()
+	require.NoError(t, err)
+	sessionID := out.GetConnected().GetSessionId()
+	require.NotEmpty(t, sessionID)
+
+	ok, err := node.DisconnectSession(ctx, sessionID, protocol.Disconnect{Code: 3505, Reason: "test: server-initiated disconnect"})
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	// The disconnect envelope must arrive with the code in its metadata.
+	envelope, err := stream.Recv()
+	require.NoError(t, err, "the disconnect envelope must reach the client")
+	disconnect := envelope.GetError()
+	require.NotNil(t, disconnect)
+	require.Equal(t, "DISCONNECT_ERROR", disconnect.GetCode())
+
+	// And the server must finish the stream: Recv returns promptly with no
+	// client-side cancel.
+	type recvOutcome struct {
+		err error
+	}
+	recvCh := make(chan recvOutcome, 1)
+	go func() {
+		_, err := stream.Recv()
+		recvCh <- recvOutcome{err: err}
+	}()
+	select {
+	case outcome := <-recvCh:
+		require.Error(t, outcome.err, "the server must terminate the stream after the disconnect envelope")
+		require.True(t, node.Hub().LookupSession(sessionID) == nil, "the disconnected session must leave the hub")
+	case <-time.After(3 * time.Second):
+		t.Fatal("Recv still blocked 3s after the disconnect envelope: the server did not finish the stream (P0-6 regression)")
+	}
 }

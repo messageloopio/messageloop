@@ -4,6 +4,12 @@
 server:
   http:
     addr: ":8080"
+    # A non-loopback admin bind requires a token (G5, Validate); override in
+    # production — the placeholder below is repository-public.
+    auth_token: "change-me-http-admin-token-min-20-chars"
+  # Static namespace fallback; mandatory while require_auth is off (no auth
+  # proxy supplies a namespace per connection — Validate refuses otherwise).
+  namespace: "default"
   api:
     addr: "127.0.0.1:9091"
     auth_tokens:              # Required (or set allow_insecure: true for loopback dev only)

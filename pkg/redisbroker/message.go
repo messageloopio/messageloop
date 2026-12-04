@@ -26,6 +26,13 @@ const (
 // Seq mirrors Offset: both are backfilled after the stream append and only
 // travel in the live pub/sub payload — the stream's data JSON carries
 // neither (the dense seq lives in the entry's "s" field instead).
+//
+// Sid is the raw Redis Stream ID ("ts-seq") carried by live payloads built
+// inside the atomic publish script (P0-2). The packed offset (ts<<20|seq)
+// needs 61 bits and Lua numbers cannot hold it exactly, so the script
+// appends the raw ID and the consumer derives the offset via
+// parseStreamOffset. Envelopes produced before the script carried a numeric
+// "off" instead; both shapes parse.
 type redisMessage struct {
 	Type        string             `json:"t"`
 	Channel     string             `json:"ch"`
@@ -37,6 +44,7 @@ type redisMessage struct {
 	Metadata    map[string]string  `json:"md,omitempty"`
 	Time        int64              `json:"ts,omitempty"`
 	Offset      uint64             `json:"off,omitempty"`
+	Sid         string             `json:"sid,omitempty"`
 	Seq         uint64             `json:"seq,omitempty"`
 	Epoch       string             `json:"epoch,omitempty"`
 }
@@ -60,6 +68,11 @@ func deserializeMessage(data []byte) (*redisMessage, error) {
 		} else {
 			msg.Kind = stream.PayloadKindBinary
 		}
+	}
+	if msg.Type == messageTypePublication && msg.Offset == 0 && msg.Sid != "" {
+		// Atomic-script live payload (P0-2): the offset travels as the raw
+		// stream ID because Lua numbers cannot hold the packed 61-bit value.
+		msg.Offset = parseStreamOffset(msg.Sid)
 	}
 	return &msg, nil
 }

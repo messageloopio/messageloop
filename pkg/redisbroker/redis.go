@@ -322,16 +322,31 @@ func (b *redisBroker) interested(ch string) bool {
 	return false
 }
 
-// publishScript atomically assigns the per-channel dense seq and appends the
-// history stream entry (C4). A two-step Go-side "INCR then XADD" is forbidden:
-// a crash between the steps would leave a "seq issued, no entry" phantom
-// middle gap. Numbering therefore happens inside the script together with the
-// XADD, so either both succeed or both fail. The TTL refresh of the seq
-// counter and the stream folds in here as an atomic side effect (previously
-// two standalone best-effort EXPIREs).
+// publishScript atomically assigns the per-channel dense seq, appends the
+// history stream entry, and PUBLISHes the live envelope (C4 + P0-2). A
+// two-step Go-side "INCR then XADD" is forbidden: a crash between the steps
+// would leave a "seq issued, no entry" phantom middle gap. Numbering
+// therefore happens inside the script together with the XADD, so either both
+// succeed or both fail. The TTL refresh of the seq counter and the stream
+// folds in here as an atomic side effect (previously two standalone
+// best-effort EXPIREs).
+//
+// The PUBLISH lives in the same script (P0-2): with the former Go-side
+// PUBLISH, two round trips separated XADD (which assigns the offset) from
+// PUBLISH, so concurrent publishers could put a higher offset on the wire
+// first and the consumer then dropped the late lower-offset publication as
+// a duplicate — silently, permanently (its history offset was already
+// below the delivery cursor). Redis executes scripts atomically, so inside
+// the script the PUBLISH order can never diverge from the offset order.
+// The live envelope is built here from the stream data by appending the
+// dense seq and the raw stream ID as JSON members: Lua numbers cannot hold
+// the packed 61-bit offset, so the consumer derives it from the ID via
+// parseStreamOffset. redis.pcall keeps the KD-K14 contract: a pub/sub
+// delivery failure must not fail the publish or roll back the stream entry.
 // KEYS: 1 = seq counter key, 2 = stream key.
 // ARGV: 1 = maxLen, 2 = stream data, 3 = TTL milliseconds (PEXPIRE), 4 = "1"
-// for approximate MAXLEN trimming, anything else for exact trimming.
+// for approximate MAXLEN trimming, anything else for exact trimming,
+// 5 = pub/sub channel for the live envelope.
 // Returns {seq, streamID}.
 var publishScript = redis.NewScript(`
 local seq = redis.call('INCR', KEYS[1])
@@ -343,6 +358,8 @@ else
 end
 redis.call('PEXPIRE', KEYS[1], ARGV[3])
 redis.call('PEXPIRE', KEYS[2], ARGV[3])
+local live = string.sub(ARGV[2], 1, string.len(ARGV[2]) - 1) .. ',"seq":' .. seq .. ',"sid":"' .. id .. '"}'
+redis.pcall('PUBLISH', ARGV[5], live)
 return {seq, id}
 `)
 
@@ -392,7 +409,7 @@ func (b *redisBroker) Publish(ch string, pub *stream.Publication) (uint64, error
 		approx = "1"
 	}
 	res, err := publishScript.Run(ctx, b.client, []string{seqKey, stream},
-		maxLen, streamData, ttl.Milliseconds(), approx).Result()
+		maxLen, streamData, ttl.Milliseconds(), approx, b.opts.PubSubPrefix+ch).Result()
 	if err != nil {
 		return 0, err
 	}
@@ -412,24 +429,15 @@ func (b *redisBroker) Publish(ch string, pub *stream.Publication) (uint64, error
 	offset := parseStreamOffset(id)
 	msg.Offset = offset
 	msg.Seq = uint64(seq)
-	msg.Time = time.Now().UnixMilli()
 	pub.Offset = offset
 	pub.Seq = uint64(seq)
 	pub.Time = msg.Time
 
-	// Serialize again with offset and seq included for pub/sub delivery.
-	pubSubData, err := serializeMessage(msg)
-	if err != nil {
-		return 0, err
-	}
+	// The live envelope already went out from inside the script (P0-2): no
+	// second round trip means no window for a concurrent publish to slip a
+	// higher offset onto the wire first. Only the best-effort retained
+	// marker remains.
 	b.updateFirstRetained(ctx, ch, offset, ttl)
-	if err := b.client.Publish(ctx, b.opts.PubSubPrefix+ch, pubSubData).Err(); err != nil {
-		// Publish success means the log accepted the message (KD-K14): a
-		// pub/sub delivery failure is a log/metrics event, never a reason to
-		// roll back the stream entry (no XDel) or to fail the caller.
-		log.WarnContext(ctx, "pub/sub delivery failed; stream entry retained",
-			"stream", stream, "id", id, "error", err)
-	}
 	return offset, nil
 }
 

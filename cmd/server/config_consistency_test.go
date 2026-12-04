@@ -25,6 +25,7 @@ func TestRepositoryConfigsValidateAndPrebind(t *testing.T) {
 		"../../config-example.yaml",
 		"../../config-node1.yaml",
 		"../../config-node2.yaml",
+		"../../configs/cluster-example.yaml",
 		"../../configs/test.yaml",
 		"../../configs/docker.yaml",
 	}

@@ -8,6 +8,7 @@ export type {
   PresenceSnapshot,
   SurveyAnswer,
   GapNotice,
+  RecoveryCompleteInfo,
 } from "./types";
 export { MessageLoopClient } from "./client";
 export {

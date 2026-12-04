@@ -35,28 +35,66 @@ func (h *gRPCHandler) MessageLoop(stream googlegrpc.BidiStreamingServer[clientpb
 	ctx := stream.Context()
 	ctx = log.Context(ctx, log.FromContext(ctx), "client_id", client.SessionID())
 
-	for {
-		in, err := stream.Recv()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			// Check if transport was closed intentionally.
-			select {
-			case <-transport.closeCh:
-				return nil
-			default:
+	// Pump Recv off the handler goroutine. stream.Recv blocks until a frame
+	// or a stream error arrives, but a server-initiated disconnect
+	// (Transport.Close) delivers the disconnect envelope without ending the
+	// RPC — before the pump, the handler below stayed parked inside Recv
+	// until the peer hung up, leaking the handler goroutine and leaving the
+	// client stranded in Recv with a server that considers the session gone
+	// (P0-6). Returning from MessageLoop once closeCh fires is what actually
+	// ends the stream server-side; the pump then unwinds as soon as the RPC
+	// teardown unblocks its pending Recv. The unbuffered handoff keeps at
+	// most one frame pipelined and one Recv in flight, which is what
+	// grpc-go's Recv contract allows.
+	type recvResult struct {
+		in  *clientpb.InboundMessage
+		err error
+	}
+	recvCh := make(chan recvResult)
+	go func() {
+		for {
+			in, err := stream.Recv()
+			if err == io.EOF {
+				recvCh <- recvResult{err: io.EOF}
+				return
 			}
-			return err
+			recvCh <- recvResult{in: in, err: err}
+			if err != nil {
+				return
+			}
 		}
-		if err := client.HandleMessage(ctx, in); err != nil {
-			// Soft-fail like the WS/QUIC read loops: HandleMessage already
-			// answered with an INTERNAL_ERROR envelope for non-Disconnect
-			// errors (and Disconnect errors close the transport, surfacing as
-			// a Recv error above). Returning here would tear down the whole
-			// stream and leak the raw error text as the gRPC status message.
-			log.ErrorContext(ctx, "handle grpc message error", err)
-			continue
+	}()
+
+	for {
+		select {
+		case <-transport.closeCh:
+			// Server-initiated disconnect (fencing, takeover, slow
+			// consumer, idle heartbeat): the disconnect envelope is already
+			// on (or in flight to) the wire; end the RPC so the client's
+			// Recv unblocks and its reconnect path can run.
+			return nil
+		case r := <-recvCh:
+			if r.err == io.EOF {
+				return nil
+			}
+			if r.err != nil {
+				// Check if transport was closed intentionally.
+				select {
+				case <-transport.closeCh:
+					return nil
+				default:
+				}
+				return r.err
+			}
+			if err := client.HandleMessage(ctx, r.in); err != nil {
+				// Soft-fail like the WS/QUIC read loops: HandleMessage already
+				// answered with an INTERNAL_ERROR envelope for non-Disconnect
+				// errors (and Disconnect errors close the transport, surfacing
+				// via closeCh above). Returning here would tear down the whole
+				// stream and leak the raw error text as the gRPC status message.
+				log.ErrorContext(ctx, "handle grpc message error", err)
+				continue
+			}
 		}
 	}
 }

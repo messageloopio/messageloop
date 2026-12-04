@@ -426,3 +426,42 @@ func mustStruct(t *testing.T, v map[string]any) *structpb.Struct {
 	require.NoError(t, err)
 	return s
 }
+
+// TestHTTPProxy_RPC_RequestUsesSnakeCase pins the P0-8 fix: the RPC path is
+// the one payload-bearing method, and it used the bare camelCase
+// protojson.Marshal while every other method went through
+// marshalProxyJSON (UseProtoNames). A snake_case backend parsing with
+// encoding/json got an all-empty struct from the RPC body without any
+// error — no auth decision, no billing, and a clean backend log.
+func TestHTTPProxy_RPC_RequestUsesSnakeCase(t *testing.T) {
+	bodyCh := make(chan map[string]any, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodyCh <- body
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer server.Close()
+
+	p := newTestHTTPProxy(t, server)
+	_, err := p.RPC(context.Background(), &RPCProxyRequest{
+		ID:        "r-1",
+		ClientID:  "client-1",
+		SessionID: "session-1",
+		UserID:    "user-1",
+		Channel:   "chat.a",
+		Method:    "echo",
+	})
+	require.NoError(t, err)
+
+	body := <-bodyCh
+	assert.Equal(t, "r-1", body["id"])
+	assert.Equal(t, "client-1", body["client_id"])
+	assert.Equal(t, "session-1", body["session_id"])
+	assert.Equal(t, "user-1", body["user_id"])
+	assert.Equal(t, "chat.a", body["channel"])
+	assert.Equal(t, "echo", body["method"])
+	assert.NotContains(t, body, "userId", "camelCase members mean the snake_case contract regressed")
+	assert.NotContains(t, body, "sessionId")
+}

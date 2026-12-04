@@ -130,11 +130,13 @@ func (p *HTTPProxy) RPC(ctx context.Context, req *RPCProxyRequest) (*RPCProxyRes
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert request: %w", err)
 	}
-	// Marshal the payload-bearing request with protojson: encoding/json cannot
-	// round-trip the sharedv2.Payload oneof, which silently drops the Data
-	// field. protojson matches the proto3 JSON contract of the gRPC path and
-	// carries the request metadata through.
-	body, err := protojson.Marshal(protoReq)
+	// Marshal the payload-bearing request with protojson (snake_case, like
+	// every other method in this file): encoding/json cannot round-trip the
+	// sharedv2.Payload oneof, which silently drops the Data field. Using the
+	// bare protojson.Marshal here made the RPC path the only method whose
+	// request bodies carried camelCase field names, so a snake_case backend
+	// parsed an all-empty struct without any error (P0-8).
+	body, err := marshalProxyJSON(protoReq)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal request: %w", err)
 	}

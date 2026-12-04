@@ -2,12 +2,16 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
+	sharedpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/shared/v2"
 )
 
 type fakeSessionDirectory struct {
@@ -313,4 +317,94 @@ func TestNode_Survey_ClusterReturnsPartialFailures(t *testing.T) {
 	assert.Equal(t, "inc-b", results[0].IncarnationID)
 	require.Error(t, results[0].Error)
 	assert.Contains(t, results[0].Error.Error(), "CLUSTER_COMMAND_SEND_FAILED")
+}
+
+// TestNode_Survey_BroadcastFailureKeepsLocalResults pins the P0-1 fix's
+// failure path: when the cluster broadcast fails outright, the survey must
+// still report the local answers instead of returning an error that
+// discards results already collected.
+func TestNode_Survey_BroadcastFailureKeepsLocalResults(t *testing.T) {
+	t.Parallel()
+
+	bus := &fakeClusterCommandBus{broadcastErr: errors.New("redis unavailable")}
+	runtime, err := NewCluster(ClusterOptions{Enabled: true, NodeID: "node-a", IncarnationID: "inc-a", Backend: "memory"}, ClusterDependencies{
+		SessionDirectory: &fakeSessionDirectory{},
+		CommandBus:       bus,
+		QueryStore:       fakeQueryStore{},
+	})
+	require.NoError(t, err)
+
+	node := NewNode(nil)
+	node.SetCluster(runtime)
+	require.NoError(t, node.Run(context.Background()))
+	t.Cleanup(node.Shutdown)
+
+	ctx := context.Background()
+	transport := &capturingTransport{}
+	client, _, err := NewClient(ctx, node, transport, JSONMarshaler{})
+	require.NoError(t, err)
+	// Connect and subscribe through the message path (like TestNode_Survey_Basic):
+	// the session must be attached for the survey request to go out on the
+	// transport.
+	require.NoError(t, client.HandleMessage(ctx, &clientpb.InboundMessage{
+		Id:       "connect",
+		Envelope: &clientpb.InboundMessage_Connect{Connect: &clientpb.Connect{Version: testProtocolVersion, ClientId: "survey-local"}},
+	}))
+	transport.resetMessages()
+	require.NoError(t, client.HandleMessage(ctx, &clientpb.InboundMessage{
+		Id: "subscribe",
+		Envelope: &clientpb.InboundMessage_Subscribe{Subscribe: &clientpb.Subscribe{
+			Subscriptions: []*clientpb.Subscription{{Channel: "survey.local"}},
+		}},
+	}))
+	transport.resetMessages()
+
+	type surveyOutcome struct {
+		results []*SurveyResult
+		err     error
+	}
+	done := make(chan surveyOutcome, 1)
+	go func() {
+		results, err := node.Survey(ctx, "survey.local", []byte("ping"), 500*time.Millisecond)
+		done <- surveyOutcome{results: results, err: err}
+	}()
+
+	// Answer the local survey request when it lands on the transport.
+	var answered bool
+	require.Eventually(t, func() bool {
+		for _, data := range transport.snapshotMessages() {
+			var out clientpb.OutboundMessage
+			if (JSONMarshaler{}).Unmarshal(data, &out) != nil {
+				continue
+			}
+			if sr := out.GetSurveyRequest(); sr != nil {
+				require.NoError(t, client.HandleMessage(ctx, &clientpb.InboundMessage{
+					Id: "reply-1",
+					Envelope: &clientpb.InboundMessage_SurveyReply{
+						SurveyReply: &clientpb.SurveyReply{
+							RequestId: sr.RequestId,
+							Payload:   &sharedpb.Payload{Data: &sharedpb.Payload_Binary{Binary: []byte("local-reply")}},
+						},
+					},
+				}))
+				answered = true
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 20*time.Millisecond, "the local survey request must reach the subscriber")
+	require.True(t, answered)
+
+	outcome := <-done
+	require.NoError(t, outcome.err, "a broadcast failure must not discard the collected local answers")
+	require.NotEmpty(t, outcome.results)
+	found := false
+	for _, r := range outcome.results {
+		if r.SessionID == client.SessionID() {
+			found = true
+			assert.Equal(t, []byte("local-reply"), r.Payload)
+			assert.Equal(t, "node-a", r.NodeID)
+		}
+	}
+	assert.True(t, found, "the local answer must be present in the aggregated results")
 }

@@ -2,6 +2,7 @@ package serverapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -731,4 +732,83 @@ func TestEvictionAndDedupUnderRapidReuse(t *testing.T) {
 	}
 	wg.Wait()
 	t.Logf("proxy calls: %d (4 distinct keys, dedup may merge further)", fake.callCount())
+}
+
+// TestVerify_CallerCancellationDoesNotTripBreaker pins the P0-7 fix: a
+// verification whose caller context ends before the verifier answers (RPC
+// deadline shorter than the verifier's latency, client cancellation) says
+// nothing about the verifier's health. Before the fix five cancelled
+// requests opened the 30s global breaker and a legitimate key for another
+// tenant was refused without the verifier ever being contacted.
+func TestVerify_CallerCancellationDoesNotTripBreaker(t *testing.T) {
+	resolver, fake := newTestResolver(t, nil)
+	fake.identity = fullIdentity()
+
+	// A slow verifier: every call blocks until the request context ends.
+	fake.mu.Lock()
+	fake.block = make(chan struct{})
+	fake.mu.Unlock()
+
+	for i := 0; i < breakerThreshold; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() { time.Sleep(20 * time.Millisecond); cancel() }()
+		_, err := resolver.Verify(ctx, "attacker-key-"+strings.Repeat("x", i)+"-0123456789abcdef")
+		require.ErrorIs(t, err, context.Canceled, "a cancelled verification reports the cancellation")
+	}
+
+	// The verifier is healthy again; a legitimate key for another tenant
+	// must not be held behind the breaker.
+	fake.mu.Lock()
+	fake.block = nil
+	fake.mu.Unlock()
+	identity, err := resolver.Verify(context.Background(), "legit-tenant-key-0123456789abcdef")
+	require.NoError(t, err, "caller cancellations must never open the global breaker")
+	require.Equal(t, "key-42", identity.KeyID)
+
+	resolver.mu.Lock()
+	require.True(t, resolver.breakerOpenAt.IsZero(), "the breaker must stay closed")
+	require.Equal(t, 0, resolver.consecutiveErrors)
+	resolver.mu.Unlock()
+}
+
+// TestVerify_BackendRejectionStatusIsDenyNotError pins the deny/error
+// classification (P0-7): a verifier backend that expresses an unknown key
+// through a gRPC error status gave a definitive verdict. Before the fix
+// those rejections fed the global proxy-error breaker, so five bogus keys
+// locked out every tenant's legitimate keys for 30s.
+func TestVerify_BackendRejectionStatusIsDenyNotError(t *testing.T) {
+	resolver, fake := newTestResolver(t, nil)
+	fake.identity = fullIdentity()
+	fake.err = status.Error(codes.PermissionDenied, "unknown api key")
+
+	for i := 0; i < breakerThreshold; i++ {
+		_, err := resolver.Verify(context.Background(), "bogus-key-"+strings.Repeat("y", i)+"-0123456789abcdef")
+		require.ErrorIs(t, err, errAPIKeyRejected, "a backend rejection status is a deny verdict")
+	}
+
+	// Back to contract-conform backend behaviour: the legitimate key passes.
+	fake.err = nil
+	identity, err := resolver.Verify(context.Background(), "legit-tenant-key-0123456789abcdef")
+	require.NoError(t, err)
+	require.Equal(t, "key-42", identity.KeyID)
+
+	resolver.mu.Lock()
+	require.True(t, resolver.breakerOpenAt.IsZero(), "rejections must reset the error streak, not grow it")
+	resolver.mu.Unlock()
+}
+
+// TestVerify_BackendUnavailableStillTripsBreaker keeps the D27 contract the
+// fix must not lose: a verifier that is genuinely unreachable still opens
+// the breaker so an outage fails fast instead of hanging every request.
+func TestVerify_BackendUnavailableStillTripsBreaker(t *testing.T) {
+	resolver, fake := newTestResolver(t, nil)
+	fake.err = errors.New("connection refused")
+
+	for i := 0; i < breakerThreshold; i++ {
+		_, err := resolver.Verify(context.Background(), "key-"+strings.Repeat("z", i)+"-0123456789abcdef")
+		require.ErrorIs(t, err, errProxyUnavailable)
+	}
+
+	_, err := resolver.Verify(context.Background(), "legit-tenant-key-0123456789abcdef")
+	require.ErrorIs(t, err, errProxyUnavailable, "a genuine verifier outage keeps the breaker open (D27)")
 }

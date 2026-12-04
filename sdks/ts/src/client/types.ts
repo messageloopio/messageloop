@@ -133,6 +133,27 @@ export interface SurveyAnswer {
 }
 
 /**
+ * Per-channel recovery outcome echoed in one RecoverComplete envelope
+ * (P0-3): the application can use it to learn that a recovery did not
+ * prove full coverage. See docs/protocol.md (Recovery) for the exact
+ * truncated/gap semantics.
+ */
+export interface RecoveryCompleteInfo {
+  /** The recovered channel. */
+  channel: string;
+  /** The batch hit the recovery cap: more pages may exist after offset. */
+  truncated: boolean;
+  /** A history gap was reported: full coverage is not proven. */
+  gap: boolean;
+  /** Why the gap exists (GAP_REASON_HEAD_TRIMMED / EPOCH_RESET / ...). */
+  gapReason: import("../proto/messageloop/shared/v2/types_pb").GapReason;
+  /** Broker epoch of the echoed position. */
+  streamEpoch: string;
+  /** Authoritative echoed offset; undefined when deliberately unset. */
+  offset?: bigint;
+}
+
+/**
  * MessageLoop client type definition.
  */
 export interface IClient {
@@ -202,6 +223,14 @@ export interface IClient {
    * ignored (it never reaches onError).
    */
   onGapNotice(handler: (notice: GapNotice) => void): void;
+  /**
+   * Register the handler for per-channel recovery outcomes (P0-3): one call
+   * per RecoverComplete the server sends after replaying a channel.
+   * Check gap/truncated to decide whether to re-recover. Without a handler
+   * the outcome is silently ignored (the cursor still advances to the
+   * echoed position).
+   */
+  onRecoveryComplete(handler: (info: RecoveryCompleteInfo) => void): void;
   /**
    * Register the handler for presence snapshots delivered with Connected /
    * SubscribeAck, and for the snapshot returned by a presence() query.

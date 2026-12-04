@@ -919,16 +919,23 @@ func (c *Config) validateRegistry() error {
 	return nil
 }
 
-// isLoopbackAddr reports whether the host part of addr is loopback (or
-// empty). Same implementation as the former cmd/server copy; the G5 startup
-// gates need it at Validate time, so it lives here.
+// isLoopbackAddr reports whether the host part of addr is an explicit
+// loopback address. Same implementation as the former cmd/server copy; the
+// G5 startup gates need it at Validate time, so it lives here.
+//
+// An empty host ("addr: \":9091\"") is NOT loopback: it is a wildcard bind
+// that listens on every interface. Treating it as loopback let
+// allow_insecure pair with a bind that exposed the unauthenticated
+// superadmin Server API (and the tokenless admin HTTP listener) on every
+// interface while Validate passed — fail-closed means an ambiguous host
+// counts as exposed (P0-4).
 func isLoopbackAddr(addr string) bool {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		host = addr
 	}
 	if host == "" {
-		return true
+		return false
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
