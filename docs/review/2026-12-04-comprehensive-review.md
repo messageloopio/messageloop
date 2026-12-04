@@ -1,6 +1,6 @@
 # MessageLoop 架构与实现评审（2026-12-04）
 
-- **状态**：P0 八条已修复（2026-12-04 同日落地，见 §9 修复记录）；P1 21 条与 P2 清单待排期
+- **状态**：P0 八条 + P1 21 条已修复（2026-12-04 当日两轮落地，见 §9 修复记录；P1 含 2 个有意延后子项）；P2 清单待排期
 - **基线**：`main` @ `d549a66`（`docs(review): 补第二轮修复记录——P2 六条全闭环,P3 五项收口并说明未处理项理由`），工作区干净
 - **评审方式**：主会话建立项目画像 → 按职责切 10 个模块 + 1 个横切，并行分派只读评审（统一发现格式 + 证据要求）→ 汇总去重 → 高严重度逐条打开代码复核。评审全程零代码改动。
 - **覆盖范围**：非测试 Go 代码约 1.9 万行（`internal/runtime` 4956、`internal/session` 4329、`sdks/go` 3815、`pkg/redisbroker` 3611、`internal/proxy` 1756、`internal/serverapi` 1553、`internal/config` 993、`pkg/topics` 773、`internal/stream` 732、`cmd/server` 688）+ `sdks/ts` src 5775 行。
@@ -360,3 +360,34 @@ body, err := marshalProxyJSON(protoReq)
 4. **P0-6 keepalive 参数取保守值**：MaxConnectionAge 30m 会让长连接每 30 分钟重连一次（resume 语义覆盖）；不想要可把 `clientMaxConnectionAge` 置 0。
 
 **验证**：`go build ./...`、`go vet ./...` 全绿；根模块 24 包 `MESSAGELOOP_TEST_REDIS_REQUIRED=1` 全绿（含全部新回归用例）；`go test -race` 覆盖 `pkg/redisbroker`、`internal/runtime`、`internal/serverapi`、`internal/proxy`、`internal/config`、`pkg/transport/grpc`；Go SDK 模块 build/vet/test 带 Redis 全绿；TS SDK 9 suites / 102 tests 全绿（新增 1 suite / 3 tests）+ `npm run build` 通过；`TestRepositoryConfigsValidateAndPrebind` 覆盖全部 6 份在库配置。
+
+### 9.1 第二轮修复记录（同日）：P1 21 条全闭环
+
+按报告 §6 的"当天/本迭代"顺序当日完成。两条**有意延后**（理由附后）：P1-12 的认证前连接数上限、P1-18(c) 控制面 `key_prefix` 配置项。
+
+| # | 修复内容 | 改动位置 | 回归用例 |
+|---|---|---|---|
+| P1-1 | survey/presence ACL 身份改走 `identitySnapshot()`；publishLimiter 指针改 `c.mu.RLock` 内读（`Allow()` 仍在锁外，rate.Limiter 并发安全） | `internal/session/client.go` | `TestSession_IdentityRaceFreeOnSurveyPresenceAndLimiter`（并发 resume 改写身份/namespace/limiter + 三类 handler 齐轰，`-race` 绿） |
+| P1-2 | 客户端伪造 session id 不再预认证写入 `c.session`：本地接管/远程恢复路径本就显式携带 `connect.SessionId`，鉴权通过的"带 id 全新会话"在恢复尝试失败后统一adopt——所有早失败路径（无 token/代理失败/跨用户接管拒绝）Close 时回传的是服务端生成 id | `internal/session/client.go`（handleConnect 重构） | `TestSession_AuthFailureNeverForwardsClientSessionID`、`TestSession_TakeoverDenialNeverForwardsVictimSessionID`（记录型 disconnect 代理断言 OnDisconnected 不含伪造 id；受害会话不被逐出） |
+| P1-3 | `stopHeartbeatLocked` 顺带 disarm `pingDeadline`——Attach/Detach/Fence/Close/takeover 全部经它，语义即"心跳完全静止"；takeover.go 的手工 disarm 冗余删除 | `internal/session/session.go`、`takeover.go` | `TestSession_TakeoverDisarmsStalePingDeadline`（arm→Detach→Attach，旧 deadline 窗口过后新连接存活、零次关闭） |
+| P1-4 | presence/gap 扇出统一 `presenceGapWriteBudget`（10s，与 publication 预算同值）；≤8 串行分支删除、恒并行（`broadcastParallelLimit` 封顶） | `internal/runtime/node.go`（`fanOutToRecipients`/`sendGapNotice`） | 既有 presence/gap 用例全绿；串行拖垮场景由预算+并行结构性消除 |
+| P1-6 | ① idle-reap"判空+置 closed"合并进同一临界区（`closeLocked`），竞态 append 落入必死缓冲的窗口关闭；② 新增 per-channel `fanoutMu`：flush 的广播与 `immediateDrained`（等待在途批排空→锁内补排→立即发送）互斥，掉阈值/transient/oversize 全部走它；③ 门槛改 `Hub.NumMatchingSubscribers`（精确+通配去重） | `internal/runtime/broadcast_batcher.go`、`internal/session/hub.go` | 既有 batcher 十用例 + `-race` 绿；①②③结构上分别关闭丢消息/乱序/永不攒批三条链 |
+| P1-7 | membership 缺席先做权威 `GetNodeLease` 复核：GET 出错保活一拍（误删代价远大于迟删），命中过期记录才 onLeave | `internal/runtime/cluster_repair.go`（`confirmDeparture`） | 既有 membership/repair 用例全绿；单 SCAN 抖动不再直接触发批量删租约 |
+| P1-8 | 终态签名落盘：`storeCommandResult` 先 `SignResult` 再 SET；新增 `hmac.VerifyResultStored`（验 MAC、不验 ±30s wire skew——状态键新鲜度由 10min TTL 管）；`loadCommandResult` 对非 pending 记录统一验签，伪造结果按"不存在"处理（调用方 re-claim/落到 unknown_final_state），Pending 的 SetNX 声明记录不验 | `internal/cluster/hmac/hmac.go`、`pkg/redisbroker/cluster_command_bus.go` | `TestClusterCommandBus_StateKeyResultsAreVerified`（伪造 state 键 → load 返回 nil → 超时回落 unknown_final_state） |
+| P1-9 | `waitForReply` 遇非终态（pending/in_progress）继续等到 deadline；`ClusterCommandStatus.IsTerminal()` 成为唯一终态判据 | `pkg/redisbroker/cluster_command_bus.go`、`internal/cluster/contracts.go` | 既有命令总线用例全绿；误报失败链由终态过滤结构性关闭 |
+| P1-10 | catch-up 改按 `lastOffsets` 驱动（通配命中频道一并补读——簿记本就存在，旧代码只遍历精确订阅集）；单次 XRangeN 带 `catchUpCallTimeout`（10s，高于 go-redis 3s socket 超时）；回放失败不再静默跳过——计数 + `notifyGap(REPLAY_TRUNCATED)` | `pkg/redisbroker/pubsub.go` | 既有 CatchUp 七用例 ×3 全绿（含 legacy baseline 不误报） |
+| P1-11 | 编译 Redis glob 时对字面前缀转义 `[ ] * ? \`（内存 broker 段语义与 PSubscribe 对齐；本地匹配仍走 `topics.Match` 不受影响） | `internal/channel/interest.go`（`escapeRedisGlob`） | 既有 CompileInterest/兴趣用例全绿 |
+| P1-12 | 三传输入口补 `defer recover()`：gRPC `MessageLoop`（恢复后 Internal status + 关 transport）、QUIC/KCP `handleConn`（恢复后关连接；WS 由 net/http 兜底不变）。**延后**：全局/认证前连接上限——需要新增配置面（`limits.max_connections` 语义、四传输 accept 循环接线），属产品口径决定 | `pkg/transport/{grpc,quic,kcp}` | 既有传输用例全绿 |
+| P1-13 | SDK `handleError` 的 `connectErrCh` 发送移入 `c.mu` 临界区（容量 1 + select/default 持锁不阻塞；nil 防护覆盖 Close 后置空） | `sdks/go/client.go` | `TestCloseRacesConnErrorNotify`（50 轮 Close×500 次连接错误并发，`-race` 绿——修复前必 panic） |
+| P1-14 | `Node.Shutdown` 关闭 proxy router（设计文档承诺的 `Router.Close` 链路）；`Router.Close` 按 proxy 指针去重（一个 proxy 多条路由只关一次） | `internal/runtime/node.go`、`internal/proxy/router.go` | 既有 Shutdown/Router 用例全绿 |
+| P1-15 | `Router.Match` 改"最具体者优先"（pattern 通配符计数，平序保持注册顺序）；旧 first-match 让示例配置的 `*,*` 遮蔽 `$authenticate` 与全部 subscribe/publish ACL | `internal/proxy/router.go`（`patternSpecificity`） | `TestRouter_MatchSpecificityBeatsBroadPattern`（改写原"钉住遮蔽行为"的测试为钉住新契约） |
+| P1-16 | 三处代理失败回显改固定模板（subscribe ACL/RPC/publish ACL），原文（含后端响应体，上限 4MiB）只进服务端日志；后端有意构造的 `resp.Error` 结构化错误保持透传 | `internal/session/client.go` | 既有 session 用例全绿；脱敏在模板处结构性生效 |
+| P1-17 | memory broker 频道总量上限（`defaultMemoryHistoryChannels = 4096`）+ LRU 驱逐（只逐无本地订阅者频道；`touched` 每次 publish 刷新）；被逐频道后续 History 报诚实 gap，绝不给已订阅客户端静默重排 offset | `internal/stream/broker_memory.go` | 既有 stream 用例全绿 |
+| P1-18 | (a) `ListUserSessions` 读时差集清理：MGET 成员键、SREM 已过期成员——集合收敛到活会话；(b) 命令总线 `Shutdown` 删除本 incarnation 的 inbox stream + 消费组（每次重启泄漏一个流的问题消除；删自身流安全）。**延后**：`key_prefix` 配置项——同 DB + 同 node_id 才会互踩，需要配置 schema 与部署文档配套 | `pkg/redisbroker/{cluster_directory,cluster_command_bus}.go` | 既有 directory/命令总线用例全绿 |
+| P1-19 | `/health` 探针去掉 `ClusterEnabled()` 门控——探针在 broker 可 Ping 时即接线（main.go），非集群 + Redis 拓扑的 Redis 掉线现在返回 503 | `internal/runtime/health.go`、`cmd/server/main.go`（注释） | 既有 health 用例全绿 |
+| P1-20 | ① `rpc()`/`publishWithAck()` 的 `timeout<=0` 视为禁用（与 subscribe 同契约；timer 可空 + 全部 `clearTimeout` 判空）；② pong 死线布防前先清旧 timer，`pingTimeout<=0` 不布防（对齐 Go SDK `arm()`）；③ legacy `onMessage` 回调异常与多播路径一致地 contained，不再拆连接；④ 服务端拒绝信封按请求 id 路由进 `pendingPublish`（RATE_LIMITED 等 30s 挂起 → 快速失败带真实错误码） | `sdks/ts/src/client/{client.ts,message/converters.ts,types.ts}`、`src/index.ts` | `test/p1-20.test.ts` 六例（全绿） |
+| P1-21 | 用户 `OnMessage` 移出接收循环：有序无界交接队列 + 专职 dispatcher goroutine（启动于 `handleConnected`/首次入队，`Close` 置停止位不等待——慢 handler 不得拖住 Close）；Pong 处理不再排在慢 handler 之后，自伤式心跳超时链消除；游标回写仍在接收循环（先于 handler 执行，语义不变） | `sdks/go/client.go` | 既有 SDK 全量 `-race` 绿（RecoverySinglePath 等直接驱动用例覆盖队列路径） |
+
+**验证（第二轮）**：`go build`/`go vet` 全绿；根模块 24 包带真 Redis 全绿；`-race` 覆盖 session/proxy/runtime/redisbroker/四传输/stream；Go SDK 带 Redis + `-race` 全绿；TS 10 suites / 108 tests + build 全绿。
+
+**两处有意偏离报告建议**：P1-12 的连接数上限与 P1-18(c) 的 `key_prefix` 均需新增配置面/部署文档口径，超出 bug 修复边界，延后到配置专项（届时与 P0-5(2) 的占位符策略一并定）。
