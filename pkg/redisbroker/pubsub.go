@@ -574,23 +574,33 @@ func (b *redisBroker) runPubSub(ctx context.Context) error {
 	}
 }
 
+// catchUpCallTimeout bounds one channel's XRangeN during catch-up (P1-10).
+// The pre-fix call rode the caller ctx with no deadline: a Redis stall on
+// one channel's replay stalled the whole catch-up pass, live consumption
+// stayed down for everyone, and the go-redis subscriber buffer started
+// dropping while the socket-level timeouts (3-12s per command) were the
+// only bound. The value sits above go-redis's own ReadTimeout (3s) with
+// retry headroom, so under load the socket timeout fires first and only a
+// genuinely stuck pass hits this budget.
+const catchUpCallTimeout = 10 * time.Second
+
 // catchUpMissed replays publications that were missed while the pub/sub
-// connection was down: for every exact channel with a recorded last offset,
-// it re-reads the stream from lastOffset+1 and feeds the handler. Wildcard
-// patterns cannot be mapped to a stream and are not caught up (documented
-// limitation). When the replayed range is truncated or the stream no longer
-// holds the baseline, the missing entries cannot be replayed: the gap is
-// detected and surfaced (warning + counter, plus one GapHandler notification
-// per channel per catch-up pass when a handler is registered, C6) instead of
-// failing silently.
+// connection was down: for every channel with a recorded delivery baseline
+// it re-reads the stream from lastOffset+1 and feeds the handler. The
+// baselines cover wildcard-hit channels too (deliverOnce records
+// lastOffsets for every delivered channel), so wildcard subscribers now get
+// catch-up as well — the old exact-channels-only iteration silently skipped
+// them with no replay and no notice (P1-10). When the replayed range is
+// truncated, the stream no longer holds the baseline, or the replay call
+// fails, the missing entries cannot be replayed: the gap is surfaced
+// (warning + counter, plus one GapHandler notification per channel per
+// catch-up pass when a handler is registered, C6) instead of failing
+// silently — the failure path previously just logged and skipped, resuming
+// live delivery as if nothing had been missed.
 func (b *redisBroker) catchUpMissed(ctx context.Context) {
 	b.subMu.RLock()
-	channels := make([]string, 0, len(b.subscribed))
-	offsets := make(map[string]uint64, len(b.subscribed))
-	seqs := make(map[string]uint64, len(b.subscribed))
-	for ch := range b.subscribed {
-		channels = append(channels, ch)
-	}
+	offsets := make(map[string]uint64, len(b.lastOffsets))
+	seqs := make(map[string]uint64, len(b.lastSeqs))
 	for ch, off := range b.lastOffsets {
 		offsets[ch] = off
 	}
@@ -599,15 +609,24 @@ func (b *redisBroker) catchUpMissed(ctx context.Context) {
 	}
 	b.subMu.RUnlock()
 
-	for _, ch := range channels {
-		last := offsets[ch]
+	for ch, last := range offsets {
 		if last == 0 {
 			// No known delivery baseline: the gap cannot be bounded, skip.
 			continue
 		}
-		msgs, err := b.client.XRangeN(ctx, b.opts.StreamPrefix+ch, streamStartID(last+1), "+", int64(b.opts.StreamMaxLength)).Result()
+		cctx, cancel := context.WithTimeout(ctx, catchUpCallTimeout)
+		msgs, err := b.client.XRangeN(cctx, b.opts.StreamPrefix+ch, streamStartID(last+1), "+", int64(b.opts.StreamMaxLength)).Result()
+		cancel()
 		if err != nil {
-			log.WarnContext(ctx, "catch-up failed", err, "channel", ch)
+			log.WarnContext(ctx, "catch-up failed; the missed range cannot be replayed", err, "channel", ch)
+			// The missed range cannot be bounded or replayed: say so (P1-10)
+			// instead of resuming live delivery as if nothing had happened.
+			b.catchUpGaps.Add(1)
+			b.notifyGap(stream.CatchUpGap{
+				Channel:        ch,
+				Reason:         stream.HistoryGapReplayTruncated,
+				LastGoodOffset: last,
+			})
 			continue
 		}
 		for _, m := range msgs {

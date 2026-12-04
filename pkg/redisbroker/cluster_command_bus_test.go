@@ -353,7 +353,13 @@ func TestClusterCommandBus_ResolveTimedOutCommandPrefersTerminalResult(t *testin
 
 	result, err := bus.resolveTimedOutCommand(context.Background(), testClusterCommand("resolve-terminal", "node-a", "inc-a"))
 	require.NoError(t, err)
-	require.Equal(t, storedResult, result)
+	// Field-level comparison (P1-8): the stored blob now carries IssuedAt and
+	// the HMAC signature, so a whole-struct DeepEqual against the in-memory
+	// object would trip on the time.Time location round-trip through JSON.
+	require.Equal(t, cluster.ClusterCommandStatusSucceeded, result.Status)
+	require.Equal(t, "resolve-terminal", result.CommandID)
+	require.Equal(t, "sess-resolve-terminal", result.SessionID)
+	require.NotEmpty(t, result.Signature, "a stored terminal result must carry the handler's HMAC")
 }
 
 func TestClusterCommandBus_RecordsMetricsForDedupeHits(t *testing.T) {
@@ -1274,4 +1280,53 @@ func TestClusterCommandBus_NoRequestPubSubSubscription(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, channels,
 		"a started bus must not hold any cluster command Pub/Sub subscription")
+}
+
+// TestClusterCommandBus_StateKeyResultsAreVerified pins the P1-8 fix: the
+// command state key is writable by anyone with Redis access, so a stored
+// terminal result must carry the handler's HMAC and every read path must
+// verify it. Before the fix the blob was stored unsigned and the dedupe-hit
+// and timeout-fallback reads returned it verbatim — a forged "succeeded"
+// verdict reached waiting senders despite the wire replies being verified.
+func TestClusterCommandBus_StateKeyResultsAreVerified(t *testing.T) {
+	redisCfg := requireCommandBusRedis(t)
+	ctx := context.Background()
+
+	bus := newTestClusterCommandBus(t, redisCfg, "node-a", "inc-a")
+
+	stored := &cluster.ClusterCommandResult{
+		CommandID:     "state-verify",
+		SessionID:     "sess-state-verify",
+		NodeID:        "node-a",
+		IncarnationID: "inc-a",
+		Status:        cluster.ClusterCommandStatusSucceeded,
+	}
+	require.NoError(t, bus.storeCommandResult(ctx, stored))
+
+	// The honest read: the signed terminal result comes back intact.
+	got, err := bus.loadCommandResult(ctx, "state-verify")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, cluster.ClusterCommandStatusSucceeded, got.Status)
+
+	// Tamper: overwrite the state key with a forged verdict (no signature —
+	// exactly what a Redis-writing attacker can produce).
+	forged := &cluster.ClusterCommandResult{
+		CommandID: "state-verify",
+		NodeID:    "node-a",
+		Status:    cluster.ClusterCommandStatusSucceeded,
+	}
+	encoded, err := json.Marshal(forged)
+	require.NoError(t, err)
+	require.NoError(t, bus.client.Set(ctx, bus.commandStateKey("state-verify"), encoded, time.Minute).Err())
+
+	got, err = bus.loadCommandResult(ctx, "state-verify")
+	require.NoError(t, err)
+	require.Nil(t, got, "a forged terminal state must be treated as absent")
+
+	// The timeout fallback resolves to the honest unknown_final_state —
+	// never to the forged verdict.
+	result, err := bus.resolveTimedOutCommand(context.Background(), testClusterCommand("state-verify", "node-a", "inc-a"))
+	require.NoError(t, err)
+	require.Equal(t, cluster.ClusterCommandStatusUnknownFinalState, result.Status)
 }

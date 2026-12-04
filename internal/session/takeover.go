@@ -83,11 +83,8 @@ func (c *Session) takeoverBy(existing *Session) error {
 	c.mu.Lock()
 	c.delegate = existing
 	c.attachment = nil
+	// stopHeartbeatLocked also disarms the pending ping deadline (P1-3).
 	c.stopHeartbeatLocked()
-	if c.pingDeadline != nil {
-		c.pingDeadline.Stop()
-		c.pingDeadline = nil
-	}
 	c.mu.Unlock()
 	return nil
 }

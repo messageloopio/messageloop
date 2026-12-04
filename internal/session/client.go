@@ -336,18 +336,17 @@ func (c *Session) handleConnect(ctx context.Context, in *clientpb.InboundMessage
 		return DisconnectUnsupportedVersion
 	}
 
-	// The requested session ID is staged before authentication so that the
-	// takeover and state inheritance below can adopt it, but it is only kept
-	// once authentication succeeds: an unauthenticated connect must not be
-	// able to evict a session that is still being served. The auth proxy is
-	// presented the original server-generated session ID instead of this
-	// client-supplied value (it cannot be trusted before authentication).
+	// The client-supplied session ID is NOT staged into c.session before
+	// authentication (P1-2): every early failure path (no token, proxy
+	// error, takeover denial) closes this connection through Close, which
+	// forwards s.session to the backend's OnDisconnected — with the staging,
+	// any connect-capable client could make the backend believe an
+	// arbitrary session id "disconnected". Handlers never read the shell's
+	// own identity (HandleMessage routes through canonical()), and the
+	// local/remote resume paths carry connect.SessionId explicitly, so the
+	// value is adopted only where authentication has already succeeded.
+	// The auth proxy is presented the original server-generated session ID.
 	originalSessionID := c.session
-	if connect.SessionId != "" {
-		c.mu.Lock()
-		c.session = connect.SessionId
-		c.mu.Unlock()
-	}
 
 	// Proxy authentication - check if there's a proxy configured for authentication
 	var p proxy.Proxy
@@ -470,9 +469,8 @@ func (c *Session) handleConnect(ctx context.Context, in *clientpb.InboundMessage
 	// a session id take over (and anonymize) that session.
 	resumeAllowed := c.rt.RequireAuth() && p != nil && authUser != ""
 	if connect.SessionId != "" && !resumeAllowed {
-		c.mu.Lock()
-		c.session = originalSessionID
-		c.mu.Unlock()
+		// Nothing to restore: the client-supplied id never entered c.session
+		// (P1-2). The fresh connect below keeps the server-generated id.
 		log.WarnContext(ctx, "session takeover rejected: connect not authenticated, ignoring session id",
 			"session", c.session, "provided_session", connect.SessionId)
 	}
@@ -550,6 +548,15 @@ func (c *Session) handleConnect(ctx context.Context, in *clientpb.InboundMessage
 				return c.disconnectOnConnectError(ctx, err)
 			}
 		}
+	}
+
+	// Fresh session with a client-supplied id under a completed
+	// authentication: adopt it here, the one point where the id is trusted
+	// (P1-2). A remote resume already adopted the id via AdoptIdentity.
+	if !resumed && resumeAllowed && connect.SessionId != "" {
+		c.mu.Lock()
+		c.session = connect.SessionId
+		c.mu.Unlock()
 	}
 
 	// Bind the initial attachment: from here the session is Attached and the
@@ -917,11 +924,15 @@ func (c *Session) checkSubscribeACL(ctx context.Context, in *clientpb.InboundMes
 		}
 		aclResp, err := p.SubscribeAcl(ctx, aclReq)
 		if err != nil {
+			// The raw error stays in the server log only (P1-16): err.Error()
+			// can carry the backend's response body (HTTPStatusError embeds
+			// up to 4MiB of it), its stack traces or internal endpoints —
+			// none of that belongs on the client wire.
 			log.WarnContext(ctx, "proxy subscribe ACL check failed", "channel", ch.Channel, "error", err)
 			return &sharedv2.Error{
 				Code:    "PROXY_ERROR",
 				Type:    "proxy_error",
-				Message: err.Error(),
+				Message: "the subscribe authorization backend failed to process the request",
 			}
 		}
 		if aclResp.Error != nil {
@@ -1081,7 +1092,9 @@ func (c *Session) handleRPC(ctx context.Context, in *clientpb.InboundMessage, rp
 				Error: &sharedv2.Error{
 					Code:    "PROXY_ERROR",
 					Type:    "proxy_error",
-					Message: err.Error(),
+					// Fixed template (P1-16): the raw error — backend response
+					// body, stacks, endpoints — stays in the server log above.
+					Message: "the RPC backend failed to process the request",
 				},
 			}
 		}))
@@ -1118,7 +1131,15 @@ func (c *Session) handlePublish(ctx context.Context, in *clientpb.InboundMessage
 		return DisconnectInvalidToken
 	}
 
-	if c.publishLimiter != nil && !c.publishLimiter.Allow() {
+	// The limiter pointer is rewritten under c.mu on every reconnect that
+	// carries a per-user limit (finishConnect): read it under the same lock
+	// — the Allow() call itself stays outside, rate.Limiter is safe for
+	// concurrent use (P1-1: this was the last unlocked read of the trio the
+	// identitySnapshot fix missed).
+	c.mu.RLock()
+	limiter := c.publishLimiter
+	c.mu.RUnlock()
+	if limiter != nil && !limiter.Allow() {
 		return c.Send(ctx, MakeOutboundMessage(in, func(out *clientpb.OutboundMessage) {
 			out.Envelope = &clientpb.OutboundMessage_Error{
 				Error: &sharedv2.Error{
@@ -1182,13 +1203,14 @@ func (c *Session) handlePublish(ctx context.Context, in *clientpb.InboundMessage
 		}
 		aclResp, err := p.PublishAcl(ctx, aclReq)
 		if err != nil {
+			// Fixed template (P1-16): the raw error stays in the server log.
 			log.WarnContext(ctx, "proxy publish ACL check failed", "channel", channel, "error", err)
 			return c.Send(ctx, MakeOutboundMessage(in, func(out *clientpb.OutboundMessage) {
 				out.Envelope = &clientpb.OutboundMessage_Error{
 					Error: &sharedv2.Error{
 						Code:    "PROXY_ERROR",
 						Type:    "proxy_error",
-						Message: err.Error(),
+						Message: "the publish authorization backend failed to process the request",
 					},
 				}
 			}))
@@ -1571,8 +1593,12 @@ func (c *Session) handleSurvey(ctx context.Context, in *clientpb.InboundMessage,
 		return c.sendSurveyError(ctx, in, "PERMISSION_DENIED", "acl_error", "survey denied: channel not covered by session")
 	}
 	// Authorizer decides survey: it already combines the Effects.Survey
-	// gate with the allow_survey rules and deny_all (PR-KA-A4 §8.1).
-	dec := c.rt.Authorizer().Decide(c.rt.UserPrincipal(c.user), ActionSurvey, ch)
+	// gate with the allow_survey rules and deny_all (PR-KA-A4 §8.1). The
+	// identity goes through identitySnapshot: a local resume rewrites
+	// c.user under c.mu while a superseded shell's read loop may still be
+	// dispatching this handler (P1-1, same fix as the RPC/publish paths).
+	_, _, userID := c.identitySnapshot()
+	dec := c.rt.Authorizer().Decide(c.rt.UserPrincipal(userID), ActionSurvey, ch)
 	if !dec.Allow {
 		if !dec.Effects.Survey {
 			return c.sendSurveyError(ctx, in, "SURVEY_DISABLED", "policy_error", "survey disabled by channel policy")
@@ -1829,7 +1855,10 @@ func (c *Session) handlePresenceQuery(ctx context.Context, in *clientpb.InboundM
 			}
 		}))
 	}
-	dec := c.rt.Authorizer().Decide(c.rt.UserPrincipal(c.user), ActionPresence, ch)
+	// identitySnapshot for the same resume-race reason as the survey path
+	// (P1-1): the ACL principal must never be read from c.user unlocked.
+	_, _, presenceUserID := c.identitySnapshot()
+	dec := c.rt.Authorizer().Decide(c.rt.UserPrincipal(presenceUserID), ActionPresence, ch)
 	if !dec.Allow {
 		if !dec.Effects.Presence {
 			return c.Send(ctx, MakeOutboundMessage(in, func(out *clientpb.OutboundMessage) {

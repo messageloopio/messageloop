@@ -75,7 +75,11 @@ func newPublicationBatcher(node *Node, settings config.BatchingSettings) *public
 	}
 	b.immediate = node.hub.BroadcastPublication
 	b.broadcast = node.hub.BroadcastPublications
-	b.subCount = node.hub.NumSubscribers
+	// The batching threshold must count the real fan-out set (P1-6③):
+	// NumSubscribers reads only the exact-subscription map, so a channel
+	// whose subscribers all arrived through a wildcard pattern never
+	// reached MinSubscribers and was never batched.
+	b.subCount = node.hub.NumMatchingSubscribers
 	b.policyFor = node.ChannelPolicy
 	return b
 }
@@ -95,27 +99,26 @@ func (b *publicationBatcher) Deliver(ch string, pub *Publication) error {
 	}
 	// Transient publications (presence join/leave, offset 0) keep their
 	// low-latency path; they are also not resumable, so batching buys them
-	// nothing.
+	// nothing. immediateOrdered still serializes them against an existing
+	// channel batch (P1-6②).
 	if pub.Offset == 0 {
-		return b.immediate(ch, pub)
+		return b.immediateOrdered(ch, pub)
 	}
 	if !b.enabledFor(ch) {
 		return b.immediate(ch, pub)
 	}
 	// Small channels pay no batching latency: below the threshold the
-	// publication goes out immediately and no accumulator exists.
+	// publication goes out immediately and no accumulator exists — but if
+	// subscribers just dropped below the threshold while a batch is in
+	// flight, the send must wait for that batch (P1-6②).
 	if b.subCount(ch) < b.settings.MinSubscribers {
-		return b.immediate(ch, pub)
+		return b.immediateOrdered(ch, pub)
 	}
 	// A single publication larger than the budget cannot enter the buffer
-	// (it would block forever against the byte cap). Drain any buffered
-	// messages first — sending it now would jump ahead of them — then send
-	// it unbatched.
+	// (it would block forever against the byte cap). Drain and serialize
+	// against the channel batch like every other immediate send (P1-6②).
 	if len(pub.Payload) > b.settings.MaxBatchBytes {
-		if acc := b.lookup(ch); acc != nil {
-			acc.flushAndWait()
-		}
-		return b.immediate(ch, pub)
+		return b.immediateOrdered(ch, pub)
 	}
 	acc := b.accumulatorFor(ch)
 	if acc == nil {
@@ -274,6 +277,14 @@ type channelAccumulator struct {
 	// (oversize bypass). Both are cap-1 so append never blocks on them.
 	notify   chan struct{}
 	flushNow chan struct{}
+
+	// fanoutMu serializes this channel's batched broadcasts against the
+	// immediate sends that must be ordered with them (P1-6②): flush takes
+	// it around the hub broadcast, immediateDrained takes it around its
+	// send, so two fan-outs for one channel can never interleave on the
+	// wire. Same-channel Deliver calls are serialized by the broker worker,
+	// so no other contention exists on this lock.
+	fanoutMu sync.Mutex
 }
 
 func newChannelAccumulator(batch *publicationBatcher, ch string) *channelAccumulator {
@@ -363,13 +374,21 @@ func (a *channelAccumulator) run() {
 			}
 		case <-timer.C:
 			a.mu.Lock()
-			nonEmpty := len(a.buf) > 0
-			a.mu.Unlock()
-			if nonEmpty {
+			if len(a.buf) > 0 {
+				a.mu.Unlock()
 				a.flush(batchTriggerDelay)
 			} else {
-				// The idle TTL elapsed with nothing buffered: reap.
-				a.reap()
+				// The idle TTL elapsed with nothing buffered. Close under the
+				// SAME critical section that observed emptiness (P1-6①): the
+				// old unlock-then-reap let a racing append slip past the
+				// closed check into a buffer whose flusher then exited
+				// without flushing — silent, uncounted loss (Deliver had
+				// already reported success). With closed set under the lock,
+				// any racing append observes it and falls through to the
+				// immediate path, so nothing is dropped.
+				a.closeLocked()
+				a.mu.Unlock()
+				a.batch.removeAccumulator(a.ch, a)
 				return
 			}
 		}
@@ -408,8 +427,17 @@ func (a *channelAccumulator) thresholdReached() bool {
 // flush swaps out the buffered publications and broadcasts them as one
 // frame. Delivery errors are logged and counted inside the hub fan-out;
 // they never fail the broker handler. inFlight brackets the broadcast so
-// flushAndWait observers see the drain, not just the swap.
+// flushAndWait observers see the drain, not just the swap. The broadcast
+// runs under fanoutMu so it can never interleave with an immediateDrained
+// send on the same channel (P1-6②).
 func (a *channelAccumulator) flush(trigger string) {
+	a.fanoutMu.Lock()
+	a.flushUnderFanoutLock(trigger)
+	a.fanoutMu.Unlock()
+}
+
+// flushUnderFanoutLock is flush's body; the caller holds fanoutMu.
+func (a *channelAccumulator) flushUnderFanoutLock(trigger string) {
 	a.mu.Lock()
 	if len(a.buf) == 0 {
 		a.mu.Unlock()
@@ -469,14 +497,47 @@ func (a *channelAccumulator) flushAbandoned() bool {
 // fall through to the immediate path, flushAndWait returns.
 func (a *channelAccumulator) close() {
 	a.mu.Lock()
-	a.closed = true
-	a.cond.Broadcast()
+	a.closeLocked()
 	a.mu.Unlock()
 }
 
-// reap closes the accumulator and unregisters it. A Deliver racing the reap
-// recreates a fresh accumulator on its next threshold-passing publication.
-func (a *channelAccumulator) reap() {
-	a.close()
-	a.batch.removeAccumulator(a.ch, a)
+// closeLocked sets closed and wakes waiters; the caller holds a.mu. The
+// idle-reap path uses it to make "observed empty" and "closed" atomic
+// against a racing append (P1-6①).
+func (a *channelAccumulator) closeLocked() {
+	a.closed = true
+	a.cond.Broadcast()
+}
+
+// immediateDrained sends pub unbatched but ordered against this channel's
+// batched fan-out (P1-6②): first wait for any in-flight batch and buffered
+// messages to drain (the flusher runs freely — waiting while holding
+// fanoutMu would deadlock it), then take the fan-out lock, flush any
+// leftover the drain let arm ourselves, and only then broadcast. The lock
+// guarantees the immediate send and the batch broadcasts never interleave
+// on the wire. Same-channel Deliver is serialized by the broker worker, so
+// no NEWER publication can sneak between the drain and the send.
+func (a *channelAccumulator) immediateDrained(pub *Publication) {
+	a.flushAndWait()
+	a.fanoutMu.Lock()
+	defer a.fanoutMu.Unlock()
+	a.mu.Lock()
+	leftover := len(a.buf) > 0 || a.inFlight > 0
+	a.mu.Unlock()
+	if leftover {
+		a.flushUnderFanoutLock(batchTriggerExplicit)
+	}
+	a.batch.immediate(a.ch, pub)
+}
+
+// immediateOrdered sends pub unbatched, ordered against any existing
+// channel accumulator's batched fan-out (P1-6②). Without an accumulator no
+// batch broadcast can exist for this channel — creation happens on the same
+// serial broker worker as Deliver — so the plain immediate path is safe.
+func (b *publicationBatcher) immediateOrdered(ch string, pub *Publication) error {
+	if acc := b.lookup(ch); acc != nil {
+		acc.immediateDrained(pub)
+		return nil
+	}
+	return b.immediate(ch, pub)
 }

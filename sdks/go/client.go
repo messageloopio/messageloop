@@ -205,24 +205,34 @@ type client struct {
 	presenceSnapshotHandler func(PresenceSnapshot)
 	gapNoticeHandler        func(GapNotice)
 	recoveryHandler         func(RecoveryComplete)
-	pendingRPC              map[string]*rpcPending
-	pendingRPCMu            sync.RWMutex
-	pendingAck              map[string]*ackPending // Publish id -> pending publish awaiting its PublishAck
-	pendingAckMu            sync.RWMutex
-	pendingPresence         map[string]*rpcPending // PresenceQuery id -> pending query
-	pendingPresenceMu       sync.RWMutex
-	pendingSurvey           map[string]*surveyPending // Survey inbound id -> pending survey
-	pendingSurveyMu         sync.RWMutex
-	pendingSubAck           map[string]*subAckPending // Subscribe request id -> pending subscribe
-	pendingSubAckMu         sync.RWMutex
-	pendingUnsubAck         map[string]*subAckPending // Unsubscribe request id -> pending unsubscribe
-	pendingUnsubAckMu       sync.RWMutex
-	nextMsgID               atomic.Uint64
-	subscriptions           map[string]*subscriptionState // Channel -> subscription state
-	subMu                   sync.RWMutex
-	pingCancel              context.CancelFunc
-	pongCh                  chan struct{} // Signals pong receipt to the ping loop
-	lastPong                atomic.Int64  // UnixNano of the last received pong
+
+	// dispatch* implement the ordered hand-off queue that keeps user
+	// OnMessage code off the receive loop (see enqueueDispatch / P1-21).
+	dispatchLock      sync.Mutex
+	dispatchCond      *sync.Cond
+	dispatchHead      *dispatchNode
+	dispatchTail      *dispatchNode
+	dispatchStarted   bool
+	dispatchStopping  bool
+	dispatchWG        sync.WaitGroup
+	pendingRPC        map[string]*rpcPending
+	pendingRPCMu      sync.RWMutex
+	pendingAck        map[string]*ackPending // Publish id -> pending publish awaiting its PublishAck
+	pendingAckMu      sync.RWMutex
+	pendingPresence   map[string]*rpcPending // PresenceQuery id -> pending query
+	pendingPresenceMu sync.RWMutex
+	pendingSurvey     map[string]*surveyPending // Survey inbound id -> pending survey
+	pendingSurveyMu   sync.RWMutex
+	pendingSubAck     map[string]*subAckPending // Subscribe request id -> pending subscribe
+	pendingSubAckMu   sync.RWMutex
+	pendingUnsubAck   map[string]*subAckPending // Unsubscribe request id -> pending unsubscribe
+	pendingUnsubAckMu sync.RWMutex
+	nextMsgID         atomic.Uint64
+	subscriptions     map[string]*subscriptionState // Channel -> subscription state
+	subMu             sync.RWMutex
+	pingCancel        context.CancelFunc
+	pongCh            chan struct{} // Signals pong receipt to the ping loop
+	lastPong          atomic.Int64  // UnixNano of the last received pong
 
 	// Session resumption state
 	epoch          string
@@ -727,6 +737,15 @@ func (c *client) handleConnected(connected *clientpb.Connected, gen uint64) {
 	c.connected.Store(true)
 	c.mu.Unlock()
 
+	// Publications are delivered through the dispatcher goroutine (P1-21):
+	// make sure it is running before the first publication can arrive. It
+	// is started once per client and survives reconnects (order is
+	// preserved across a reconnect: a replay batch queues behind whatever
+	// live batches are still pending, and the cursor write-back — which
+	// happens on the receive loop — already gates what the next resume
+	// asks for).
+	c.startDispatcher()
+
 	wasReconnecting := c.reconnecting.Swap(false)
 
 	// Track subscriptions. The server always returns the authoritative
@@ -861,12 +880,101 @@ func (c *client) handlePublication(pub *clientpb.Publication) {
 	if len(msgs) == 0 {
 		return
 	}
-	c.handlerMu.RLock()
-	handler := c.msgHandler
-	c.handlerMu.RUnlock()
-	if handler != nil {
-		handler(msgs)
+	c.enqueueDispatch(msgs)
+}
+
+// --- user-handler dispatch (P1-21) ---
+//
+// OnMessage used to run INLINE on the receive loop: a slow application
+// handler stalled the loop, the Pong frame sat unread behind it, the ping
+// death line fired, the client closed its own healthy transport and
+// reconnected — a self-inflicted disconnect cycle repeating for as long as
+// the handler stayed slow. Publications now flow through an ordered,
+// unbounded hand-off queue drained by a dedicated dispatcher goroutine: the
+// receive loop never blocks on application code, and delivery order is
+// preserved (single consumer). The queue is unbounded by design — the only
+// alternative under a slow handler is blocking the receive loop (the bug
+// being fixed) or dropping user messages (unacceptable); memory grows only
+// while the application ignores its own backlog.
+
+type dispatchNode struct {
+	msgs []*Message
+	next *dispatchNode
+}
+
+// startDispatcher starts the delivery goroutine once per client (idempotent).
+func (c *client) startDispatcher() {
+	c.dispatchLock.Lock()
+	defer c.dispatchLock.Unlock()
+	if c.dispatchCond == nil {
+		c.dispatchCond = sync.NewCond(&c.dispatchLock)
 	}
+	if !c.dispatchStarted {
+		c.dispatchStarted = true
+		c.dispatchWG.Add(1)
+		go c.dispatchLoop()
+	}
+}
+
+// enqueueDispatch queues one publication batch for the dispatcher. It also
+// starts the dispatcher lazily: tests that drive handleMessage directly (no
+// Connected frame) still get a consumer for the queue.
+func (c *client) enqueueDispatch(msgs []*Message) {
+	c.startDispatcher()
+	c.dispatchLock.Lock()
+	defer c.dispatchLock.Unlock()
+	node := &dispatchNode{msgs: msgs}
+	if c.dispatchTail == nil {
+		c.dispatchHead = node
+	} else {
+		c.dispatchTail.next = node
+	}
+	c.dispatchTail = node
+	if c.dispatchCond != nil {
+		c.dispatchCond.Signal()
+	}
+}
+
+func (c *client) dispatchLoop() {
+	defer c.dispatchWG.Done()
+	c.dispatchLock.Lock()
+	for {
+		for c.dispatchHead == nil && !c.dispatchStopping {
+			c.dispatchCond.Wait()
+		}
+		if c.dispatchHead == nil && c.dispatchStopping {
+			c.dispatchLock.Unlock()
+			return
+		}
+		node := c.dispatchHead
+		c.dispatchHead = node.next
+		if c.dispatchHead == nil {
+			c.dispatchTail = nil
+		}
+		c.dispatchLock.Unlock()
+
+		c.handlerMu.RLock()
+		handler := c.msgHandler
+		c.handlerMu.RUnlock()
+		if handler != nil {
+			handler(node.msgs)
+		}
+
+		c.dispatchLock.Lock()
+	}
+}
+
+// stopDispatcher signals the dispatcher to exit once the queue drains. Close
+// does not wait for it: a deliberately slow handler must not stall Close.
+func (c *client) stopDispatcher() {
+	c.dispatchLock.Lock()
+	if c.dispatchStarted && !c.dispatchStopping {
+		c.dispatchStopping = true
+		if c.dispatchCond != nil {
+			c.dispatchCond.Signal()
+		}
+	}
+	c.dispatchLock.Unlock()
 }
 
 // handleGapNotice dispatches a catch-up gap notice to the OnGapNotice
@@ -1035,16 +1143,26 @@ func (c *client) handleError(err error, isConnError bool) {
 	if handler != nil {
 		handler(err)
 	}
-	// If this is a connection error (error during connection handshake), notify the Connect method
+	// If this is a connection error (error during connection handshake), notify the Connect method.
+	// The send happens INSIDE the c.mu critical section (P1-13): taking the
+	// reference under the lock and sending after unlocking raced Close(),
+	// which closes the channel under the same lock — a send on a closed
+	// channel panics and the select/default above cannot protect against it
+	// (Go treats a send to a closed channel as ready). The channel is
+	// buffered (1) and at most one error is in flight, so the locked send
+	// never blocks; after Close nils the field under the same lock, ch is
+	// nil and a nil channel send blocks forever — hence the nil guard.
 	if isConnError {
 		c.mu.Lock()
 		ch := c.connectErrCh
-		c.mu.Unlock()
-		select {
-		case ch <- err:
-		default:
-			// Channel already has an error or is closed
+		if ch != nil {
+			select {
+			case ch <- err:
+			default:
+				// Channel already has an error
+			}
 		}
+		c.mu.Unlock()
 	}
 }
 
@@ -2388,6 +2506,11 @@ func (c *client) Close() error {
 	c.mu.Unlock()
 
 	c.cancel()
+
+	// Stop the delivery dispatcher: queued publications drain (a slow
+	// handler drains at its own pace), then the goroutine exits. Close does
+	// not wait for it — a deliberately slow handler must not stall Close.
+	c.stopDispatcher()
 
 	// Close connection channels
 	c.mu.Lock()

@@ -336,9 +336,45 @@ func (r *clusterRepairer) membershipOnce(ctx context.Context) error {
 			// own session fencing.
 			continue
 		}
-		r.onLeave(ctx, member.nodeID, member.incarnationID)
+		// Authoritative re-check before onLeave (P1-7): a SCAN is not a
+		// point read — a primary/promote handover mid-iteration (go-redis
+		// retries the failed leg against the new primary, so the scan can
+		// succeed while incomplete) or an eviction burst can drop a live
+		// member from one sweep. Before deleting every session lease of a
+		// possibly-alive incarnation, GET its node lease directly; only a
+		// miss (or an authoritative expired record) confirms the departure.
+		// Errors keep the member alive for one more beat — a wrong onLeave
+		// costs far more (mass lease deletion, projection loss) than a
+		// delayed one (grace extends by one SCAN period).
+		if r.confirmDeparture(ctx, member) {
+			r.onLeave(ctx, member.nodeID, member.incarnationID)
+		}
 	}
 	return nil
+}
+
+// confirmDeparture reports whether the incarnation is authoritatively gone:
+// the lease GET fails (error — keep alive, return false) or misses / holds
+// an expired record. A live lease means the SCAN dropped the member and the
+// departure is not confirmed.
+func (r *clusterRepairer) confirmDeparture(ctx context.Context, member nodeIncarnation) bool {
+	getter, ok := r.directory.(interface {
+		GetNodeLease(ctx context.Context, nodeID, incarnationID string) (*ClusterNodeLease, error)
+	})
+	if !ok {
+		// No point-read available: keep the SCAN-only contract.
+		return true
+	}
+	lease, err := getter.GetNodeLease(ctx, member.nodeID, member.incarnationID)
+	if err != nil {
+		log.WarnContext(ctx, "membership departure re-check failed; keeping the member alive for one more beat",
+			"node", member.nodeID, "incarnation", member.incarnationID, "error", err)
+		return false
+	}
+	if lease == nil {
+		return true
+	}
+	return !lease.ExpiresAt.IsZero() && !lease.ExpiresAt.After(time.Now())
 }
 
 func (r *clusterRepairer) self() (string, string) {

@@ -36,8 +36,11 @@ type healthReadyBroker interface {
 // HealthHandler returns an HTTP handler that reports server health.
 // When the broker implements Ready, the handler returns 503 until the broker
 // is ready; brokers without a Ready method are always reported healthy.
-// In cluster mode, an injected HealthCheck (e.g. a Redis ping) is probed
-// with a short timeout; a failed probe also yields 503.
+// An injected HealthCheck (e.g. a Redis ping) is probed with a short
+// timeout; a failed probe yields 503. The probe is NOT gated on cluster
+// mode (P1-19): it is wired whenever the broker can ping (main.go), so the
+// default non-cluster + Redis-broker topology also reports Redis down
+// instead of serving 200 through an outage.
 func (n *Node) HealthHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		status := HealthStatus{Status: "ok", Broker: "not applicable", Redis: "not applicable"}
@@ -54,7 +57,7 @@ func (n *Node) HealthHandler() http.HandlerFunc {
 			}
 		}
 
-		if n.ClusterEnabled() && n.healthCheck != nil {
+		if n.healthCheck != nil {
 			checkCtx, cancel := context.WithTimeout(r.Context(), healthCheckTimeout)
 			defer cancel()
 			if err := n.healthCheck(checkCtx); err != nil {

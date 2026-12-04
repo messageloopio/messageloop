@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"time"
@@ -28,6 +29,14 @@ const (
 
 func (s *Server) handleConn(sess *kcpgo.UDPSession) {
 	defer func() { _ = sess.Close() }()
+	// Same per-connection panic containment as the QUIC handler (P1-12):
+	// this goroutine has no net/http-style recovery around it.
+	defer func() {
+		if r := recover(); r != nil {
+			log.ErrorContext(context.Background(), "panic in kcp connection handler",
+				fmt.Errorf("panic: %v", r))
+		}
+	}()
 	tuneSession(sess)
 
 	tlsConn := tls.Server(&graceCloseConn{Conn: sess}, s.tlsConf)

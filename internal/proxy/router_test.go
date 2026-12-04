@@ -395,11 +395,14 @@ func TestRouter_ByName_RoutelessEntryStaysReachable(t *testing.T) {
 	assert.Same(t, p, r.ByName("key-verifier"))
 }
 
-// TestRouter_ByName_NotShadowedByEarlierBroadPattern pins the reason
-// api_auth resolution uses ByName instead of re-probing its own route text
-// through Match: Match is first-match, so an earlier "*" route shadows any
-// later probe — the explicit assignment must not be hijackable that way.
-func TestRouter_ByName_NotShadowedByEarlierBroadPattern(t *testing.T) {
+// TestRouter_MatchSpecificityBeatsBroadPattern pins the P1-15 fix, and the
+// reason api_auth resolution ALSO keeps the ByName path as defense in
+// depth: a broad `channel: "*", method: "*"` route registered ahead of the
+// specific ones used to shadow every later probe (Match was first-match),
+// so $authenticate and each subscribe/publish ACL landed on the broad
+// backend. Match now prefers the most specific pattern; equally specific
+// routes keep first-registered-wins.
+func TestRouter_MatchSpecificityBeatsBroadPattern(t *testing.T) {
 	r := NewRouter()
 	broad := &mockRPCProxy{name: "broad-first"}
 	assigned := &mockRPCProxy{name: "assigned"}
@@ -407,9 +410,12 @@ func TestRouter_ByName_NotShadowedByEarlierBroadPattern(t *testing.T) {
 	require.NoError(t, r.Add(broad, "*", "*"))
 	require.NoError(t, r.Add(assigned, "acme.*", "$authenticate"))
 
-	// The glob probe would land on the earlier broad route...
-	assert.Equal(t, "broad-first", r.Match("acme.chat", "$authenticate").Name())
-	// ...while the by-name lookup returns the assigned entry itself.
+	// The specific route wins regardless of registration order...
+	assert.Equal(t, "assigned", r.Match("acme.chat", "$authenticate").Name())
+	// ...and a channel the broad route alone covers still routes there.
+	assert.Equal(t, "broad-first", r.Match("other.chat", "rpc").Name())
+	// ByName keeps returning the assigned entry itself (defense in depth
+	// for api_auth, whose route text nobody re-probes).
 	assert.Same(t, assigned, r.ByName("assigned"))
 }
 

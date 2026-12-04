@@ -1,12 +1,15 @@
 package grpc
 
 import (
+	"fmt"
 	"io"
 	"time"
 
 	"github.com/lynxland/x/log"
 	googlegrpc "google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
 
 	"github.com/messageloopio/messageloop/internal/runtime"
 	"github.com/messageloopio/messageloop/internal/session"
@@ -20,7 +23,20 @@ type gRPCHandler struct {
 	writeTimeout time.Duration
 }
 
-func (h *gRPCHandler) MessageLoop(stream googlegrpc.BidiStreamingServer[clientpb.InboundMessage, clientpb.OutboundMessage]) error {
+func (h *gRPCHandler) MessageLoop(stream googlegrpc.BidiStreamingServer[clientpb.InboundMessage, clientpb.OutboundMessage]) (err error) {
+	// grpc-go runs this handler on a bare goroutine with no recovery
+	// (P1-12): one panic — a malformed frame hitting an unguarded path —
+	// would take down every client on the process. Recover here, close the
+	// transport with the internal code so the client gets a real reason,
+	// and let the stream end with an Internal error.
+	defer func() {
+		if r := recover(); r != nil {
+			log.ErrorContext(stream.Context(), "panic in grpc message loop",
+				fmt.Errorf("panic: %v", r))
+			err = status.Error(codes.Internal, "internal server error")
+		}
+	}()
+
 	// Get peer info for remote address
 	var remoteAddr string
 	if p, ok := peer.FromContext(stream.Context()); ok {

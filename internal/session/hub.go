@@ -786,6 +786,15 @@ func (h *Hub) mergeMatchingSubscribers(ch string) map[string]*Session {
 	return matched
 }
 
+// NumMatchingSubscribers counts the sessions a publication on ch would reach:
+// exact subscribers plus matching wildcard subscribers, deduplicated (the
+// real fan-out set). NumSubscribers only reads the exact map — the batching
+// threshold checked against it kept wildcard-heavy large channels permanently
+// below the threshold and forever unbatched (P1-6③).
+func (h *Hub) NumMatchingSubscribers(ch string) int {
+	return len(h.mergeMatchingSubscribers(ch))
+}
+
 // GetMatchingSubscribers returns exact and wildcard subscribers that match the given channel.
 func (h *Hub) GetMatchingSubscribers(ch string) []*Session {
 	matched := h.mergeMatchingSubscribers(ch)

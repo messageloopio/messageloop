@@ -45,6 +45,13 @@ type fakeRuntime struct {
 	subscribeProxy     proxy.Proxy
 	subscribeACLCalls  []*proxy.SubscribeAclProxyRequest
 	presenceLeaveCalls []string
+
+	// authProxy and disconnectProxy, when set, are returned by FindProxy
+	// for ("", "authenticate") / ("", "disconnect") so connect-flow tests
+	// can drive the authentication and disconnect-notification paths
+	// (P1-2 regression fixtures).
+	authProxy       proxy.Proxy
+	disconnectProxy proxy.Proxy
 }
 
 func newFakeRuntime() *fakeRuntime {
@@ -152,6 +159,12 @@ func (f *fakeRuntime) BuildClientSurveyResult(string, string, []*survey.SurveyRe
 func (f *fakeRuntime) FindProxy(_, method string) proxy.Proxy {
 	if method == "subscribe" {
 		return f.subscribeProxy
+	}
+	if method == "$authenticate" {
+		return f.authProxy
+	}
+	if method == "disconnect" {
+		return f.disconnectProxy
 	}
 	return nil
 }

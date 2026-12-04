@@ -126,6 +126,28 @@ func VerifyResult(key []byte, res *cluster.ClusterCommandResult, now time.Time) 
 	return nil
 }
 
+// VerifyResultStored verifies a terminal result read back from the command
+// state key (P1-8). The MAC is checked but the ±30s wire-skew window is
+// deliberately not applied: a stored result is legitimately read minutes
+// after issuance (dedupe hits, timeout fallbacks read the 10-minute state
+// TTL), so freshness here is governed by that TTL, not the wire window.
+// The MAC still covers Status/CommandID/ErrorCode, which is the property
+// the state key needs: whoever can write Redis cannot forge a *different*
+// terminal verdict without the key. Results signed before this contract
+// (no signature) are rejected like any unsigned envelope.
+func VerifyResultStored(key []byte, res *cluster.ClusterCommandResult) error {
+	if res == nil {
+		return &VerifyError{Reason: RejectBad, Detail: "nil result"}
+	}
+	if res.Signature == "" {
+		return &VerifyError{Reason: RejectMissing, Detail: "stored result carries no signature"}
+	}
+	if !verify(key, canonicalResult(res), res.Signature) {
+		return &VerifyError{Reason: RejectBad, Detail: "stored result MAC mismatch"}
+	}
+	return nil
+}
+
 // canonicalCommand is the byte-exact signing payload of a command: fields
 // joined as length-prefixed lines (see writeField). IssuedBy and TargetNodeID
 // are deliberately excluded (audit-only / routing hint).

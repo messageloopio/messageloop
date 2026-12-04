@@ -83,8 +83,9 @@ func main() {
 			metricsAware.SetMetrics(metrics)
 		}
 
-		// In cluster mode the health endpoint probes Redis connectivity;
-		// wire the broker's ping as that probe when the broker supports it.
+		// The health endpoint probes Redis connectivity whenever the broker
+		// can ping — including the non-cluster Redis-broker topology (P1-19):
+		// a Redis outage must turn /health 503 instead of serving 200.
 		if pinger, ok := broker.(interface{ Ping(context.Context) error }); ok {
 			node.SetHealthCheck(pinger.Ping)
 		}

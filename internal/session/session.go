@@ -559,11 +559,26 @@ func (s *Session) stopWriterLocked() {
 	}
 }
 
-// stopHeartbeatLocked cancels the heartbeat loop. Callers must hold s.mu.
+// stopHeartbeatLocked cancels the heartbeat loop and disarms any pending
+// ping deadline. Callers must hold s.mu.
+//
+// Disarming here closes the P1-3 window: Detach/Attach (local resume
+// takeover) previously cancelled the loop but left the armed deadline of
+// the OLD heartbeat standing — after the takeover re-Attached the session,
+// that stale timer fired while the guard (`pingDeadline == deadline`, state
+// != Closed) still matched, and the fresh connection was killed with 3511
+// before its first inbound frame or new ping could disarm it. Every caller
+// of stopHeartbeatLocked (Attach, Detach, Fence, Close, takeover) wants a
+// fully quiescent heartbeat state, so the disarm belongs here rather than
+// at each call site.
 func (s *Session) stopHeartbeatLocked() {
 	if s.heartbeatCancel != nil {
 		s.heartbeatCancel()
 		s.heartbeatCancel = nil
+	}
+	if s.pingDeadline != nil {
+		s.pingDeadline.Stop()
+		s.pingDeadline = nil
 	}
 }
 

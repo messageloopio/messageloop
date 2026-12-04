@@ -100,7 +100,9 @@ export class MessageLoopClient implements IClient {
   private pendingPublish: Map<
     string,
     {
-      timer: ReturnType<typeof setTimeout>;
+      // null when the caller disabled the ack timeout (timeout <= 0,
+      // P1-20①): clearTimeout(null) is a no-op.
+      timer: ReturnType<typeof setTimeout> | null;
       resolve: (ack: { id: string; offset: bigint }) => void;
       reject: (err: Error) => void;
     }
@@ -475,7 +477,7 @@ export class MessageLoopClient implements IClient {
         const pending = this.pendingPublish.get(parsed.id);
         if (pending) {
           this.pendingPublish.delete(parsed.id);
-          clearTimeout(pending.timer);
+          if (pending.timer) clearTimeout(pending.timer);
           pending.resolve({
             id: parsed.data.id,
             offset: parsed.data.position?.offset ?? 0n,
@@ -588,6 +590,17 @@ export class MessageLoopClient implements IClient {
             pending.reject(error);
             break;
           }
+          // The server echoes the publish request id on rejection envelopes
+          // too (RATE_LIMITED, ACL denials, namespace rejects): route them
+          // to the pending publish so publishWithAck fails fast with the
+          // real code instead of hanging for the full rpcTimeout (P1-20④).
+          const pendingPublish = this.pendingPublish.get(parsed.id);
+          if (pendingPublish) {
+            this.pendingPublish.delete(parsed.id);
+            if (pendingPublish.timer) clearTimeout(pendingPublish.timer);
+            pendingPublish.reject(error);
+            break;
+          }
         }
 
         // Fail the pending subscribe/unsubscribe with the matching id, if
@@ -683,9 +696,17 @@ export class MessageLoopClient implements IClient {
     }
 
     if (messages.length > 0) {
-      // Notify legacy handler
+      // Notify legacy handler — contained like the multicast loop below
+      // (P1-20③): an application bug in onMessage used to propagate up
+      // through handleMessage into the receive loop's catch, which tore
+      // the connection down (and rejected every in-flight acked call) as
+      // if the transport had failed.
       if (this.messageHandler) {
-        this.messageHandler(messages);
+        try {
+          this.messageHandler(messages);
+        } catch {
+          // Ignore handler errors
+        }
       }
       // Notify all registered handlers
       for (const handler of this.messageHandlers) {
@@ -873,7 +894,7 @@ export class MessageLoopClient implements IClient {
 
     // Reject pending publish acks: the connection is gone, no ack will arrive.
     for (const [_, pending] of this.pendingPublish) {
-      clearTimeout(pending.timer);
+      if (pending.timer) clearTimeout(pending.timer);
       pending.reject(new Error("Connection closed"));
     }
     this.pendingPublish.clear();
@@ -1066,11 +1087,22 @@ export class MessageLoopClient implements IClient {
       // Set up pong timeout: a missed pong means the connection is dead, but
       // the client must survive via reconnection — never close() it (that
       // would set the closed flag and kill the reconnect machinery).
-      this.pingTimeoutTimer = setTimeout(() => {
+      // Clear the previous arm first (P1-20②): overwriting the field without
+      // clearTimeout orphaned the old timer, and an orphan firing killed a
+      // healthy connection. pingTimeout <= 0 disables the death line
+      // entirely (the Go SDK arm() contract); the pre-fix setTimeout(fn, 0)
+      // disconnected after every ping and looped reconnects forever.
+      if (this.pingTimeoutTimer) {
+        clearTimeout(this.pingTimeoutTimer);
         this.pingTimeoutTimer = null;
-        this.notifyError(new Error("Pong timeout"));
-        this.handleDisconnect();
-      }, this.options.pingTimeout);
+      }
+      if (this.options.pingTimeout > 0) {
+        this.pingTimeoutTimer = setTimeout(() => {
+          this.pingTimeoutTimer = null;
+          this.notifyError(new Error("Pong timeout"));
+          this.handleDisconnect();
+        }, this.options.pingTimeout);
+      }
     } catch (err) {
       this.handleError(err instanceof Error ? err : new Error(String(err)));
     }
@@ -1154,7 +1186,7 @@ export class MessageLoopClient implements IClient {
 
     // Reject pending publish acks
     for (const [_, pending] of this.pendingPublish) {
-      clearTimeout(pending.timer);
+      if (pending.timer) clearTimeout(pending.timer);
       pending.reject(new Error("Connection closed"));
     }
     this.pendingPublish.clear();
@@ -1353,29 +1385,34 @@ export class MessageLoopClient implements IClient {
     const id = pbMsg.id;
 
     return new Promise((resolve, reject) => {
-      // Set up timeout
+      // Set up timeout: <=0 disables it (same contract as subscribe's
+      // rpcTimeout handling — the pre-fix unconditional setTimeout(…, 0)
+      // rejected on the next tick before any ack could arrive, P1-20①).
       const timeout = options?.timeout ?? this.options.rpcTimeout;
-      const timeoutId = setTimeout(() => {
-        this.pendingPublish.delete(id);
-        reject(new Error(`Publish ack timeout after ${timeout}ms`));
-      }, timeout);
+      const timeoutId =
+        timeout > 0
+          ? setTimeout(() => {
+              this.pendingPublish.delete(id);
+              reject(new Error(`Publish ack timeout after ${timeout}ms`));
+            }, timeout)
+          : null;
 
       // Store pending request
       this.pendingPublish.set(id, {
         timer: timeoutId,
         resolve: (ack: { id: string; offset: bigint }) => {
-          clearTimeout(timeoutId);
+          if (timeoutId) clearTimeout(timeoutId);
           resolve(ack);
         },
         reject: (err: Error) => {
-          clearTimeout(timeoutId);
+          if (timeoutId) clearTimeout(timeoutId);
           reject(err);
         },
       });
 
       // Send request
       this.send(pbMsg).catch((err) => {
-        clearTimeout(timeoutId);
+        if (timeoutId) clearTimeout(timeoutId);
         this.pendingPublish.delete(id);
         reject(err);
       });
@@ -1395,28 +1432,32 @@ export class MessageLoopClient implements IClient {
     const id = msg.id;
 
     return new Promise((resolve, reject) => {
-      // Set up timeout
+      // Set up timeout: <=0 disables it (same contract as subscribe; the
+      // pre-fix unconditional setTimeout(…, 0) fired immediately, P1-20①).
       const timeout = options?.timeout ?? this.options.rpcTimeout;
-      const timeoutId = setTimeout(() => {
-        this.pendingRPC.delete(id);
-        reject(new Error(`RPC timeout after ${timeout}ms`));
-      }, timeout);
+      const timeoutId =
+        timeout > 0
+          ? setTimeout(() => {
+              this.pendingRPC.delete(id);
+              reject(new Error(`RPC timeout after ${timeout}ms`));
+            }, timeout)
+          : null;
 
       // Store pending request
       this.pendingRPC.set(id, {
         resolve: (respMsg: Message) => {
-          clearTimeout(timeoutId);
+          if (timeoutId) clearTimeout(timeoutId);
           resolve(respMsg);
         },
         reject: (err: Error) => {
-          clearTimeout(timeoutId);
+          if (timeoutId) clearTimeout(timeoutId);
           reject(err);
         },
       });
 
       // Send request
       this.send(msg).catch((err) => {
-        clearTimeout(timeoutId);
+        if (timeoutId) clearTimeout(timeoutId);
         this.pendingRPC.delete(id);
         reject(err);
       });

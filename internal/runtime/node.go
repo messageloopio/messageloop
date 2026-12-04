@@ -307,6 +307,15 @@ func (n *Node) Shutdown() {
 			log.WarnContext(clusterCtx, "cluster shutdown error", "error", err)
 		}
 	}
+
+	// Release the proxy backends (gRPC/HTTP conns) on shutdown (P1-14): the
+	// design docs promise the Router.Close chain runs, but nothing called it,
+	// so backend connections were torn down only by process exit.
+	if n.proxy != nil {
+		if err := n.proxy.Close(); err != nil {
+			log.WarnContext(ctx, "proxy router close error", "error", err)
+		}
+	}
 }
 
 // SetCluster sets the cluster control-plane coordinator for this node.
@@ -556,7 +565,14 @@ func (n *Node) AddSubscription(ctx context.Context, ch string, sub Subscriber) e
 		{
 			name: "cluster.session",
 			commit: func() error {
-				return n.syncClusterSessionState(ctx, sub.Session)
+				// The same step budget the Remove path uses (P1-5): the caller
+				// ctx rides the read loop with no deadline, so without the
+				// wrapper a Redis stall pins this channel's subLock (and the
+				// connection's read loop) for the go-redis command timeouts
+				// instead of the 2s the rest of the saga is budgeted for.
+				sctx, cancel := context.WithTimeout(ctx, clusterStepTimeout)
+				defer cancel()
+				return n.syncClusterSessionState(sctx, sub.Session)
 			},
 			rollback: func() {
 				rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -567,7 +583,9 @@ func (n *Node) AddSubscription(ctx context.Context, ch string, sub Subscriber) e
 		{
 			name: "cluster.channel",
 			commit: func() error {
-				return n.adjustClusterChannelSubscriptions(ctx, ch, 1)
+				cctx, cancel := context.WithTimeout(ctx, clusterStepTimeout)
+				defer cancel()
+				return n.adjustClusterChannelSubscriptions(cctx, ch, 1)
 			},
 			rollback: func() {
 				rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1599,7 +1617,26 @@ func (n *Node) deliverPresenceEvent(ch string, evt *clientpb.PresenceEvent, gen 
 	out := MakeOutboundMessage(nil, func(out *clientpb.OutboundMessage) {
 		out.Envelope = &clientpb.OutboundMessage_PresenceEvent{PresenceEvent: evt}
 	})
-	ctx := context.Background()
+	n.fanOutToRecipients(ch, recipients, out, excludeSession)
+}
+
+// presenceGapWriteBudget bounds each presence/gap-notice Send the same way
+// the publication fan-out bounds its writes (session.broadcastWriteBudget,
+// same value): Send waits for the writer's write confirmation, and without
+// a budget one slow subscriber would hold the fan-out — and on the memory
+// broker the whole publish path — for the transport's full write timeout.
+const presenceGapWriteBudget = 10 * time.Second
+
+// fanOutToRecipients delivers one presence envelope to every non-ephemeral
+// recipient except the excluded session. Every Send carries the
+// presenceGapWriteBudget, and the fan-out is always parallel (bounded by
+// broadcastParallelLimit) — the former ≤8-serial branch let ONE slow
+// subscriber stall the presence delivery of the other seven (P1-4), and on
+// the Redis broker the serial sends occupied the delivery worker that
+// publications on every channel share.
+func (n *Node) fanOutToRecipients(ch string, recipients []PresenceRecipient, out *clientpb.OutboundMessage, excludeSession string) {
+	ctx, cancel := context.WithTimeout(context.Background(), presenceGapWriteBudget)
+	defer cancel()
 	send := func(r PresenceRecipient) {
 		if err := r.Client.Send(ctx, out); err != nil {
 			log.WarnContext(ctx, "failed to send presence event", err, "channel", ch, "session", r.Client.SessionID())
@@ -1610,19 +1647,6 @@ func (n *Node) deliverPresenceEvent(ch string, evt *clientpb.PresenceEvent, gen 
 		}
 	}
 
-	// Same fan-out rhythm as broadcastPublication (serial under a small
-	// threshold, bounded goroutines above), but a dedicated loop: presence
-	// events are never assembled into publications.
-	const presenceParallelThreshold = 8
-	if len(recipients) <= presenceParallelThreshold {
-		for _, r := range recipients {
-			if r.Ephemeral || r.Client.SessionID() == excludeSession {
-				continue
-			}
-			send(r)
-		}
-		return
-	}
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, broadcastParallelLimit)
 	for _, r := range recipients {
@@ -1719,10 +1743,13 @@ func (n *Node) onGap(gap CatchUpGap) {
 const gapFanoutConcurrency = 16
 
 // sendGapNotice delivers one gap notice to the recipient snapshot taken by
-// onGap, with the same rhythm as deliverPresenceEvent: serial for a handful
-// of recipients, bounded goroutines above it.
+// onGap, with the same budget-and-parallel rhythm as the presence fan-out
+// (P1-4): every Send carries presenceGapWriteBudget and the fan-out is
+// always parallel — the ≤8-serial branch let one slow subscriber stall the
+// notice (and with it a gapSlots slot) for the other recipients.
 func (n *Node) sendGapNotice(ch string, recipients []*session.Session, out *clientpb.OutboundMessage) {
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), presenceGapWriteBudget)
+	defer cancel()
 	send := func(c *session.Session) {
 		if err := c.Send(ctx, out); err != nil {
 			log.WarnContext(ctx, "failed to send gap notice", "error", err, "channel", ch, "session", c.SessionID())
@@ -1732,13 +1759,6 @@ func (n *Node) sendGapNotice(ch string, recipients []*session.Session, out *clie
 		}
 	}
 
-	const gapParallelThreshold = 8
-	if len(recipients) <= gapParallelThreshold {
-		for _, c := range recipients {
-			send(c)
-		}
-		return
-	}
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, broadcastParallelLimit)
 	for _, c := range recipients {

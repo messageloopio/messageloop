@@ -410,7 +410,46 @@ func (d *redisSessionDirectory) ListUserSessions(ctx context.Context, namespace,
 	if userID == "" {
 		return nil, nil
 	}
-	return d.client.SMembers(ctx, d.userSessionsKey(namespace, userID)).Result()
+	setKey := d.userSessionsKey(namespace, userID)
+	members, err := d.client.SMembers(ctx, setKey).Result()
+	if err != nil {
+		return nil, err
+	}
+	// Read-time差集清理 (P1-18): the set itself has no TTL and the repairer
+	// only adds, so members whose per-session member key expired through
+	// lease TTL (node restart beyond the lease, long partitions) accumulated
+	// forever — unbounded growth plus a rising SMembers/expansion cost.
+	// MGET the member keys and SREM the ones that are gone, so the set
+	// converges to the live sessions without any extra repair pass.
+	if len(members) == 0 {
+		return members, nil
+	}
+	memberKeys := make([]string, 0, len(members))
+	for _, sid := range members {
+		memberKeys = append(memberKeys, d.userMemberKey(namespace, userID, sid))
+	}
+	exists, err := d.client.MGet(ctx, memberKeys...).Result()
+	if err != nil {
+		// Best effort: on error return the unfiltered set (the expansion
+		// path already tolerates stale members).
+		return members, nil
+	}
+	stale := make([]interface{}, 0, len(members))
+	live := make([]string, 0, len(members))
+	for i, sid := range members {
+		if exists[i] == nil {
+			stale = append(stale, sid)
+		} else {
+			live = append(live, sid)
+		}
+	}
+	if len(stale) > 0 {
+		if err := d.client.SRem(ctx, setKey, stale...).Err(); err != nil {
+			log.WarnContext(ctx, "failed to trim expired user-session index members",
+				"namespace", namespace, "stale", len(stale), "error", err)
+		}
+	}
+	return live, nil
 }
 
 // ListSessionLeases enumerates every stored session lease (SCAN

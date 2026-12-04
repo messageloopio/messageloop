@@ -18,6 +18,12 @@ import (
 
 const defaultMemoryHistorySize = 256
 
+// defaultMemoryHistoryChannels caps how many per-channel rings the history
+// map may hold (P1-17): channel names are client-controlled and unsubscribe
+// never reclaims a ring that published anything, so without the cap the
+// default broker's memory grows without bound under attacker-chosen names.
+const defaultMemoryHistoryChannels = 4096
+
 const (
 	// dispatchShardCount is the number of serial delivery workers. Delivery is
 	// sharded by channel, so per-channel publication order is preserved while
@@ -82,6 +88,10 @@ type channelHistory struct {
 	count   int            // number of valid entries
 	nextOff uint64         // next offset to assign (1-based)
 	ttlWarn sync.Once      // one history_ttl ignore warning per channel
+	// touched is the LRU stamp for the total-channel cap (P1-17): refreshed
+	// on every publish, read by the eviction scan when a new channel is
+	// created past the cap.
+	touched time.Time
 }
 
 type memoryBroker struct {
@@ -289,7 +299,32 @@ func (b *memoryBroker) Publish(ch string, pub *Publication) (uint64, error) {
 			if pub.HistorySize > 0 {
 				cap = pub.HistorySize
 			}
-			h = &channelHistory{entries: make([]*Publication, cap), size: cap}
+			// Total-channel cap (P1-17): channel names are client-controlled,
+			// and every published channel builds a ring that the unsubscribe
+			// reclaim (nextOff > 0) never frees — unbounded memory growth on
+			// the default broker before this cap. Evict LRU among channels
+			// with no local subscribers (their History reports an honest
+			// EmptyExpired/HeadTrimmed gap afterwards, and a re-created ring
+			// restarts offsets with a reported generation gap — never a
+			// silent reset for a subscribed client). Channels with active
+			// subscribers are never evicted; if every channel is subscribed
+			// the cap overshoots rather than break delivery.
+			for len(b.history) >= defaultMemoryHistoryChannels {
+				victim, oldest := "", time.Time{}
+				for name, cand := range b.history {
+					if b.subs[name] > 0 {
+						continue
+					}
+					if victim == "" || cand.touched.Before(oldest) {
+						victim, oldest = name, cand.touched
+					}
+				}
+				if victim == "" {
+					break
+				}
+				delete(b.history, victim)
+			}
+			h = &channelHistory{entries: make([]*Publication, cap), size: cap, touched: time.Now()}
 			b.history[ch] = h
 		}
 		b.mu.Unlock()

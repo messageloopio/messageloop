@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"errors"
+	"strings"
 	"sync"
 
 	"github.com/gobwas/glob"
@@ -22,6 +23,19 @@ type route struct {
 	proxy          Proxy
 	channelMatcher *glob.Pattern
 	methodMatcher  *glob.Pattern
+	// specificity counts the wildcards in the raw patterns (lower = more
+	// specific). Match no longer returns the FIRST hit: a broad
+	// channel:"*", method:"*" route registered before the specific ones
+	// used to shadow $authenticate and every subscribe/publish ACL
+	// (P1-15); ties resolve to registration order, preserving the old
+	// first-match behavior among equally specific rules.
+	specificity int
+}
+
+// patternSpecificity counts gobwas/glob wildcard tokens in the raw pattern:
+// 0 = fully literal (most specific), 1 per "*" / "?" / super-wildcard.
+func patternSpecificity(pattern string) int {
+	return strings.Count(pattern, "*") + strings.Count(pattern, "?") + strings.Count(pattern, "{")
 }
 
 // NewRouter creates a new empty Router.
@@ -64,6 +78,7 @@ func (r *Router) Add(proxy Proxy, channelPattern, methodPattern string) error {
 		proxy:          proxy,
 		channelMatcher: channelGlob,
 		methodMatcher:  methodGlob,
+		specificity:    patternSpecificity(channelPattern) + patternSpecificity(methodPattern),
 	})
 	r.registerName(proxy)
 
@@ -71,18 +86,30 @@ func (r *Router) Add(proxy Proxy, channelPattern, methodPattern string) error {
 }
 
 // Match finds the proxy that matches the given channel and method.
-// Returns nil if no match is found.
+// Returns nil if no match is found. Among all matching routes the MOST
+// SPECIFIC wins (fewest wildcards across the channel and method patterns);
+// equally specific routes resolve in registration order. First-match used
+// to win instead, so a broad `channel: "*", method: "*"` route registered
+// ahead of the specific ones shadowed $authenticate and every
+// subscribe/publish ACL (P1-15) — the config example ships exactly such a
+// broad route.
 func (r *Router) Match(channel, method string) Proxy {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
+	var best *route
 	for _, rt := range r.routes {
-		if rt.channelMatcher.Match(channel) && rt.methodMatcher.Match(method) {
-			return rt.proxy
+		if !rt.channelMatcher.Match(channel) || !rt.methodMatcher.Match(method) {
+			continue
+		}
+		if best == nil || rt.specificity < best.specificity {
+			best = rt
 		}
 	}
-
-	return nil
+	if best == nil {
+		return nil
+	}
+	return best.proxy
 }
 
 // ByName returns the proxy registered under the given name, or nil when no
@@ -104,8 +131,10 @@ func (r *Router) ByName(name string) Proxy {
 // instead of half-initialized.
 func (r *Router) AddFromConfig(proxy Proxy, cfg *ProxyConfig) error {
 	type compiledRoute struct {
-		channel *glob.Pattern
-		method  *glob.Pattern
+		channel        *glob.Pattern
+		method         *glob.Pattern
+		channelPattern string
+		methodPattern  string
 	}
 	compiled := make([]compiledRoute, 0, len(cfg.Routes))
 	for _, routeCfg := range cfg.Routes {
@@ -117,7 +146,12 @@ func (r *Router) AddFromConfig(proxy Proxy, cfg *ProxyConfig) error {
 		if err != nil {
 			return err
 		}
-		compiled = append(compiled, compiledRoute{channel: channelGlob, method: methodGlob})
+		compiled = append(compiled, compiledRoute{
+			channel:        channelGlob,
+			method:         methodGlob,
+			channelPattern: routeCfg.Channel,
+			methodPattern:  routeCfg.Method,
+		})
 	}
 
 	r.mu.Lock()
@@ -133,13 +167,30 @@ func (r *Router) AddFromConfig(proxy Proxy, cfg *ProxyConfig) error {
 	return nil
 }
 
-// Close closes all proxies registered in the router.
+// Close closes all proxies registered in the router. One proxy compiles to
+// several routes (channel/method patterns), so identity is checked by
+// pointer equality: the same backing connection is closed exactly once
+// (P1-14 dedup) and Close is idempotent via the router's closed routes.
 func (r *Router) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	var closeErrs []error
+	var (
+		closeErrs []error
+		closed    []Proxy
+	)
 	for _, rt := range r.routes {
+		duplicate := false
+		for _, prev := range closed {
+			if prev == rt.proxy {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
+			continue
+		}
+		closed = append(closed, rt.proxy)
 		if err := rt.proxy.Close(); err != nil {
 			closeErrs = append(closeErrs, err)
 		}

@@ -74,11 +74,36 @@ func CompileInterest(key string) (CompiledInterest, error) {
 		return CompiledInterest{}, ErrPatternNotRoutable
 	}
 
-	ci := CompiledInterest{Pattern: prefix + sep + "*"}
+	// Escape Redis glob metacharacters in the literal prefix (P1-11): the
+	// local matcher treats [ ] ? \ as ordinary segment characters, but an
+	// unescaped PSubscribe pattern would let Redis interpret them — "["
+	// opens a character class (never matches without a "]"), "?" matches one
+	// arbitrary byte (over-match) — so a "订阅成功但永远收不到" divergence from
+	// the memory broker. Redis glob escapes metacharacters with a backslash.
+	ci := CompiledInterest{Pattern: escapeRedisGlob(prefix) + escapeRedisGlob(sep) + "*"}
 	if last == "**" {
 		ci.AlsoExact = prefix
 	}
 	return ci, nil
+}
+
+// escapeRedisGlob backslash-escapes the Redis glob metacharacters in a
+// literal string so PSubscribe treats it byte-for-byte. The trailing "*"
+// appended by CompileInterest is added after escaping and stays a wildcard.
+func escapeRedisGlob(s string) string {
+	if !strings.ContainsAny(s, "[]*?\\") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 4)
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '[', ']', '*', '?', '\\':
+			b.WriteByte('\\')
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 // joinPrefix reassembles the literal prefix segments of a subscription key

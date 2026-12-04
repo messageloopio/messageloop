@@ -180,6 +180,17 @@ const (
 	ClusterCommandStatusUnknownFinalState ClusterCommandStatus = "unknown_final_state"
 )
 
+// IsTerminal reports whether the status is a final answer for a command:
+// Pending and InProgress only say "still running" and must never be
+// consumed as a result by a waiting sender (P1-9) — the side effect may
+// still be executing elsewhere, so treating them as terminal turns "no
+// answer yet" into a false failure.
+func (s ClusterCommandStatus) IsTerminal() bool {
+	return s == ClusterCommandStatusSucceeded ||
+		s == ClusterCommandStatusFailed ||
+		s == ClusterCommandStatusUnknownFinalState
+}
+
 // ClusterCommandMetaExcludeSelf is the Metadata key a command broadcaster
 // sets to "true" to skip its own node lease while fanning the command out:
 // the issuing node has already applied its local share (e.g. its survey

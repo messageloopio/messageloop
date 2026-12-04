@@ -3,6 +3,7 @@ package quic
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"time"
@@ -24,6 +25,16 @@ const streamAcceptTimeout = 10 * time.Second
 
 func (s *Server) handleConn(conn *quic.Conn) {
 	defer func() { _ = conn.CloseWithError(0, "") }()
+	// A panic in the per-connection path must not take the whole process
+	// down (P1-12): unlike WS (net/http recovers per connection), QUIC's
+	// handler runs in its own bare goroutine — one malformed frame in a
+	// handler bug would otherwise kill every client on the node.
+	defer func() {
+		if r := recover(); r != nil {
+			log.ErrorContext(context.Background(), "panic in quic connection handler",
+				fmt.Errorf("panic: %v", r))
+		}
+	}()
 
 	ctx := conn.Context()
 	acceptCtx, cancel := context.WithTimeout(ctx, streamAcceptTimeout)

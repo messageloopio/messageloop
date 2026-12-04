@@ -430,6 +430,22 @@ func (b *redisClusterCommandBus) Shutdown(ctx context.Context) error {
 		return ctx.Err()
 	case <-handlersDone:
 	}
+	// Delete this incarnation's inbox stream and its consumer group
+	// (P1-18): the stream key is incarnation-scoped and never read again
+	// after this process dies, so leaving it behind leaked one stream (plus
+	// group, plus any undrained entries) per restart. Deleting our OWN
+	// incarnation's stream is safe — no other node reads it; a crashed
+	// process's stream is cleaned up by nothing yet and expires only via
+	// MaxLen pressure, which is acceptable (the lease TTL already fences it).
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cleanupCancel()
+	ownStream := b.streamKey(b.nodeID, b.incarnationID)
+	if err := b.client.XGroupDestroy(cleanupCtx, ownStream, clusterCommandGroupName).Err(); err != nil && err != redis.Nil {
+		log.WarnContext(cleanupCtx, "failed to destroy the inbox consumer group on shutdown", "stream", ownStream, "error", err)
+	}
+	if err := b.client.Del(cleanupCtx, ownStream).Err(); err != nil {
+		log.WarnContext(cleanupCtx, "failed to delete the inbox stream on shutdown", "stream", ownStream, "error", err)
+	}
 	return b.client.Close()
 }
 
@@ -566,7 +582,16 @@ func (b *redisClusterCommandBus) waitForReply(ctx context.Context, cmd *cluster.
 				continue
 			}
 			if result.CommandID == cmd.CommandID {
-				return result, nil
+				// A pending/in_progress reply is not an answer (P1-9): the
+				// dedupe branch publishes it when a duplicate delivery finds
+				// the command still executing. Returning it made the sender
+				// read "still running" as a failure while the side effect was
+				// happening — keep waiting until the deadline (which then
+				// resolves to unknown_final_state, the honest answer).
+				if result.Status.IsTerminal() {
+					return result, nil
+				}
+				continue
 			}
 			log.WarnContext(ctx, "cluster command reply command id mismatch, continuing to wait",
 				"expected_command_id", cmd.CommandID,
@@ -901,12 +926,36 @@ func (b *redisClusterCommandBus) loadCommandResult(ctx context.Context, commandI
 	if err := json.Unmarshal([]byte(data), result); err != nil {
 		return nil, err
 	}
+	// Pending blobs are this bus's own unsigned SetNX claim records, not
+	// results. Everything else must carry the handler's HMAC (P1-8): an
+	// unsigned or badly signed terminal state is treated as absent, so the
+	// caller re-claims (and the handler may execute again — at-least-once
+	// with a bounded duplicate risk) instead of trusting the forged verdict.
+	if result.Status != cluster.ClusterCommandStatusPending {
+		if err := clusterhmac.VerifyResultStored(b.hmacKey, result); err != nil {
+			b.recordHMACReject(ctx, "state", result.CommandID, err)
+			return nil, nil
+		}
+	}
 	return result, nil
 }
 
 func (b *redisClusterCommandBus) storeCommandResult(ctx context.Context, result *cluster.ClusterCommandResult) error {
 	if result == nil || result.CommandID == "" {
 		return nil
+	}
+	// Sign BEFORE persisting (P1-8): the state key is writable by anyone with
+	// Redis access, and both read paths (dedupe hits, timeout fallbacks) used
+	// to trust its content unsigned — a forged "succeeded" terminal state
+	// would be handed to waiting senders verbatim. The stored blob now
+	// carries the HMAC and every read verifies it. Signing failure fails the
+	// store, which the handler already converts to UNKNOWN_FINAL_STATE —
+	// no unsigned terminal state may exist where a reader can see it.
+	if result.IssuedAt.IsZero() {
+		result.IssuedAt = b.nowTime()
+	}
+	if err := clusterhmac.SignResult(b.hmacKey, result); err != nil {
+		return fmt.Errorf("sign cluster command result for state key: %w", err)
 	}
 	encodedResult, err := json.Marshal(result)
 	if err != nil {
