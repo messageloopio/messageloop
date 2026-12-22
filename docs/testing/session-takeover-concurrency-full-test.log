@@ -1,0 +1,438 @@
+ok  	github.com/messageloopio/messageloop	(cached)
+ok  	github.com/messageloopio/messageloop/cmd/server	(cached)
+ok  	github.com/messageloopio/messageloop/internal/authz	(cached)
+ok  	github.com/messageloopio/messageloop/internal/channel	(cached)
+ok  	github.com/messageloopio/messageloop/internal/cluster	(cached)
+ok  	github.com/messageloopio/messageloop/internal/cluster/hmac	(cached)
+ok  	github.com/messageloopio/messageloop/internal/cluster/sim	(cached)
+ok  	github.com/messageloopio/messageloop/internal/config	(cached)
+ok  	github.com/messageloopio/messageloop/internal/metrics	(cached)
+?   	github.com/messageloopio/messageloop/internal/occupancy	[no test files]
+ok  	github.com/messageloopio/messageloop/internal/proxy	(cached)
+?   	github.com/messageloopio/messageloop/internal/redistest	[no test files]
+ok  	github.com/messageloopio/messageloop/internal/registryhttp	(cached)
+2026/12/22 11:59:16 WARN memory broker: history_ttl is not supported, ignoring channel=im.room.1 history_ttl=48h0m0s
+2026/12/22 11:59:16 WARN ACL denied subscribe channel=private.secret user="" reason=language
+2026/12/22 11:59:16 WARN ACL denied subscribe channel=secret.1 user="" reason=language
+2026/12/22 11:59:16 WARN proxy subscribe ACL returned error channel=rpc.gate error="code:\"RPC_GATE_DENIED\" type:\"acl_error\" message:\"denied by gate\""
+2026/12/22 11:59:16 WARN session takeover rejected: connect not authenticated, ignoring session id session=009bd9b8-1153-45f4-ba6d-5ac272bc543d provided_session=sess-1
+2026/12/22 11:59:16 WARN connect failed, disconnecting client error="attach: session closed during connect"
+2026/12/22 11:59:16 WARN authentication required but no auth proxy configured for token session=b387cb2f-0f75-4225-bf1c-87995cbe8d10
+2026/12/22 11:59:16 WARN proxy authentication failed error="invalid token"
+2026/12/22 11:59:16 WARN proxy authentication failed error="bad token"
+2026/12/22 11:59:16 WARN session fenced by another owner, disconnecting session=sess-fenced
+2026/12/22 11:59:16 WARN session takeover rejected: connect not authenticated, ignoring session id session=352ba656-28dc-4376-a5e1-ea531cf56de5 provided_session=224fe291-6a91-492a-87b8-c05f721278b0
+2026/12/22 11:59:16 WARN session takeover rejected: connect not authenticated, ignoring session id session=b526f0e8-861f-4daa-ab32-e88fe26a401d provided_session=bda0c42a-440c-4f1e-9059-ae3b50be23f5
+2026/12/22 11:59:17 WARN connect failed, disconnecting client error="sync cluster session: redis down"
+2026/12/22 11:59:17 WARN connect failed, disconnecting client error="lease store down"
+2026/12/22 11:59:17 WARN session takeover denied: session belongs to another user session=d4d01a1b-1822-4661-a866-661dab504b5a user=user-b owner=user-a
+2026/12/22 11:59:17 ERROR memory broker: occupancy handler failed; event dropped channel=race-ch-28 error="late occupancy event"
+2026/12/22 11:59:17 ERROR broker stopped with error error="redis connection refused"
+2026/12/22 11:59:17 WARN ACL denied subscribe channel=private.secret user="" reason=language
+2026/12/22 11:59:17 WARN survey reply without request id dropped session=sess-1
+2026/12/22 11:59:17 WARN channel recovery finished channel=cap-ch status=truncated count=1000 truncated=true
+2026/12/22 11:59:17 INFO cluster node incarnation left, invalidating its session fencing node_id=node-b incarnation_id=inc-b
+2026/12/22 11:59:17 INFO cluster node incarnation left, invalidating its session fencing node_id=node-b incarnation_id=inc-b
+2026/12/22 11:59:17 INFO cluster node incarnation left, invalidating its session fencing node_id=node-b incarnation_id=inc-b
+2026/12/22 11:59:17 INFO cluster node incarnation left, invalidating its session fencing node_id=node-b incarnation_id=inc-b
+2026/12/22 11:59:17 WARN failed to restore subscription for resumed session channel=dev:broken.ch session=sess-remote error="injected subscribe failure"
+2026/12/22 11:59:17 WARN failed to restore subscription for resumed session channel=dev:news session=sess-remote error="injected subscribe failure"
+2026/12/22 11:59:17 WARN failed to restore subscription for resumed session channel=soft.ch.2 session=sess-restore-soft error="injected subscribe failure"
+2026/12/22 11:59:17 WARN remote session takeover denied: session belongs to another user session=sess-remote user=user-2 owner=user-1
+2026/12/22 11:59:17 WARN cluster node lease renewal failed node_id=node-a incarnation_id=inc-a error="injected lease renewal failure"
+2026/12/22 11:59:17 WARN cluster node lease renewal failed node_id=node-a incarnation_id=inc-a error="injected lease renewal failure"
+2026/12/22 11:59:17 WARN cluster node lease renewal failed node_id=node-a incarnation_id=inc-a error="injected lease renewal failure"
+2026/12/22 11:59:17 WARN cluster node lease renewal failed node_id=node-a incarnation_id=inc-a error="injected lease renewal failure"
+2026/12/22 11:59:17 WARN cluster node lease renewal failed node_id=node-a incarnation_id=inc-a error="injected lease renewal failure"
+2026/12/22 11:59:17 WARN cluster node lease renewal failed node_id=node-a incarnation_id=inc-a error="injected lease renewal failure"
+2026/12/22 11:59:17 WARN cluster node lease renewal failed node_id=node-a incarnation_id=inc-a error="injected lease renewal failure"
+2026/12/22 11:59:17 WARN cluster node lease renewal failed node_id=node-a incarnation_id=inc-a error="injected lease renewal failure"
+2026/12/22 11:59:17 WARN cluster node lease renewal failed node_id=node-a incarnation_id=inc-a error="injected lease renewal failure"
+2026/12/22 11:59:18 WARN cluster node lease renewal failed node_id=node-a incarnation_id=inc-a error="injected lease renewal failure"
+2026/12/22 11:59:18 WARN cluster node lease renewal failed node_id=node-a incarnation_id=inc-a error="injected lease renewal failure"
+2026/12/22 11:59:18 ERROR cluster node lease renewal failing for at least one lease TTL; peers will treat this node as departed and reap its session fencing node_id=node-a incarnation_id=inc-a consecutive_failures=4 error="injected lease renewal failure"
+2026/12/22 11:59:18 INFO cluster node lease renewal recovered node_id=node-a incarnation_id=inc-a consecutive_failures=4
+2026/12/22 11:59:36 WARN connect rejected: no namespace resolved session=59391f77-f653-4eaa-8f4c-7529dd631edd
+2026/12/22 11:59:36 WARN session takeover denied: session belongs to another namespace session=3c475152-b8ed-43f7-bc16-5bce4d287d4d namespace=other owner_namespace=acme
+2026/12/22 11:59:36 WARN remote session takeover denied: session belongs to another namespace session=sess-remote namespace=other owner_namespace=acme
+2026/12/22 11:59:36 WARN service proxy has no healthy instance proxy=battle service=acme-battle
+2026/12/22 11:59:36 WARN failed to publish presence join event !BADKEY="injected transient failure" channel=chat client_id=c1
+2026/12/22 11:59:36 WARN failed to publish presence leave event !BADKEY="injected transient failure" channel=chat client_id=c1
+2026/12/22 11:59:36 WARN dropping invalid occupancy event channel=invalid.occ.ch gen=0
+2026/12/22 11:59:36 WARN dropping invalid occupancy event channel=invalid.occ.ch gen=1
+2026/12/22 11:59:36 WARN dropping invalid occupancy event channel=invalid.occ.ch gen=0
+2026/12/22 11:59:36 WARN dropping occupancy event without session channel=invalid.occ.ch gen=1
+2026/12/22 11:59:37 WARN failed to set presence for session !BADKEY="injected store failure" channel=store.fail.ch session=1799bfc8-98a7-4934-9e73-74d9b3d8657d
+2026/12/22 11:59:37 WARN channel recovery finished channel=dev:epoch.reset status=truncated count=1000 truncated=true
+2026/12/22 11:59:37 WARN channel recovery finished channel=err.ch status=failed count=0 truncated=false error="history unavailable"
+2026/12/22 11:59:37 WARN channel recovery finished channel=trunc.ch status=truncated count=1000 truncated=true
+2026/12/22 11:59:37 WARN channel recovery finished channel=gap.ch status=truncated count=0 truncated=true
+2026/12/22 11:59:37 WARN channel recovery finished channel=middle.ch status=truncated count=0 truncated=true
+2026/12/22 11:59:38 WARN RPC request timeout channel=test.channel method=test.method timeout=500ms duration=500.2802ms
+2026/12/22 12:00:00 WARN dropping survey response from non-subscriber request_id=survey-forge-1 session=attacker-session
+2026/12/22 12:00:00 WARN dropping survey response from non-subscriber request_id=90667fec-56a8-4b63-bef1-38598c80ea92 session=9d2e4ded-b101-4210-a0ce-119f1088744d
+2026/12/22 12:00:01 WARN survey request send timed out session=52002175-df10-432b-9e4e-7a6ec43be457 error="context deadline exceeded"
+2026/12/22 12:00:02 WARN survey registry full, rejecting survey registration survey_id=reg-3 limit=2
+2026/12/22 12:00:06 WARN failed to emit occupancy !BADKEY="redis: client is closed" channel=dev:cluster-resume-c5a373f2-c44b-4f61-a354-2577951537b3
+2026/12/22 12:00:08 WARN failed to list node projections for reaping !BADKEY="context canceled"
+2026/12/22 12:00:08 WARN cluster repair failed error="context canceled"
+2026/12/22 12:00:11 WARN cluster repair failed error="context canceled"
+2026/12/22 12:00:11 WARN failed to emit occupancy !BADKEY="redis: client is closed" channel=cluster-repair-3e5b11e5-ef1f-4057-9611-4e43f17e1e84
+2026/12/22 12:00:15 WARN failed to emit occupancy !BADKEY="redis: client is closed" channel=cluster-survey-9ab4f36c-7ff9-4345-8489-435587cfcc8c
+2026/12/22 12:00:17 WARN failed to list node projections for reaping !BADKEY="context canceled"
+2026/12/22 12:00:17 WARN cluster repair failed error="context canceled"
+2026/12/22 12:00:17 WARN failed to emit occupancy !BADKEY="redis: client is closed" channel=cluster-survey-9ab4f36c-7ff9-4345-8489-435587cfcc8c
+2026/12/22 12:00:19 WARN failed to emit occupancy !BADKEY="redis: client is closed" channel=emit.redis.ch
+2026/12/22 12:00:19 WARN failed to emit occupancy !BADKEY="redis: client is closed" channel=emit.redis.ch
+2026/12/22 12:00:19 WARN failed to emit occupancy !BADKEY="redis: client is closed" channel=emit.redis.ch
+2026/12/22 12:00:19 INFO server side API Disconnect sessions=[] users=[cross-node-user] code=3009 reason="cross-node user disconnect"
+2026/12/22 12:00:23 WARN remote session takeover denied: session belongs to another user session=5a477bd2-9ba7-4182-a0ad-a6fa51efe876 user=user-new owner=user-old
+2026/12/22 12:00:27 INFO cluster node incarnation left, invalidating its session fencing node_id=node-a incarnation_id=inc-a
+2026/12/22 12:00:32 WARN failed to emit occupancy !BADKEY="redis: client is closed" channel=cluster-survey-timeout-9c365d2f-397f-42a5-b2a9-03f884df2872
+2026/12/22 12:00:33 WARN failed to emit occupancy !BADKEY="redis: client is closed" channel=cluster-survey-timeout-9c365d2f-397f-42a5-b2a9-03f884df2872
+2026/12/22 12:00:36 WARN failed to emit occupancy !BADKEY="redis: client is closed" channel=chat.1
+2026/12/22 12:00:36 WARN failed to emit occupancy !BADKEY="redis: client is closed" channel=recover.e513f6e7-9ac1-4cef-94bd-101132a2efac
+2026/12/22 12:00:37 WARN failed to emit occupancy !BADKEY="redis: client is closed" channel=csurvey.eb13aba9-06c3-484d-bcbc-afcdfbd12daf
+2026/12/22 12:00:38 WARN failed to emit occupancy !BADKEY="redis: client is closed" channel=csurvey.eb13aba9-06c3-484d-bcbc-afcdfbd12daf
+2026/12/22 12:00:42 WARN cluster membership scan failed error="context canceled"
+--- FAIL: TestTakeoverRace_OldSessionPublish (3.72s)
+    session_takeover_concurrency_test.go:438: persistent publish race failure iteration=0 outcome={publishErr:0x7ff79a0a3330 streamLength:1 seq:1 pubsubSeen:false newOwnerSeen:true oldAckSeen:false duplicates:1 timeline:publishStart=2026-12-22T12:00:40.4281412+08:00 takeoverStart=2026-12-22T12:00:40.4281412+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:40.4411181+08:00 handlerDone=2026-12-22T12:00:40.4421516+08:00} timeline=publishStart=2026-12-22T12:00:40.4281412+08:00 takeoverStart=2026-12-22T12:00:40.4281412+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:40.4411181+08:00 handlerDone=2026-12-22T12:00:40.4421516+08:00
+    session_takeover_concurrency_test.go:442: persistent publish race timeline=publishStart=2026-12-22T12:00:40.4281412+08:00 takeoverStart=2026-12-22T12:00:40.4281412+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:40.4411181+08:00 handlerDone=2026-12-22T12:00:40.4421516+08:00 streamLength=1 seq=1 pubsubSeen=false newOwnerSeen=true oldAckSeen=false duplicates=1 publishErr=session not attached
+    session_takeover_concurrency_test.go:438: persistent publish race failure iteration=1 outcome={publishErr:0x7ff79a0a3330 streamLength:1 seq:1 pubsubSeen:false newOwnerSeen:true oldAckSeen:false duplicates:1 timeline:publishStart=2026-12-22T12:00:40.4526307+08:00 takeoverStart=2026-12-22T12:00:40.4526307+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:40.4610387+08:00 handlerDone=2026-12-22T12:00:40.4617051+08:00} timeline=publishStart=2026-12-22T12:00:40.4526307+08:00 takeoverStart=2026-12-22T12:00:40.4526307+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:40.4610387+08:00 handlerDone=2026-12-22T12:00:40.4617051+08:00
+    session_takeover_concurrency_test.go:438: persistent publish race failure iteration=2 outcome={publishErr:0x7ff79a0a3330 streamLength:1 seq:1 pubsubSeen:false newOwnerSeen:true oldAckSeen:false duplicates:1 timeline:publishStart=2026-12-22T12:00:40.4704567+08:00 takeoverStart=2026-12-22T12:00:40.4704567+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:40.4789913+08:00 handlerDone=2026-12-22T12:00:40.4795034+08:00} timeline=publishStart=2026-12-22T12:00:40.4704567+08:00 takeoverStart=2026-12-22T12:00:40.4704567+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:40.4789913+08:00 handlerDone=2026-12-22T12:00:40.4795034+08:00
+    session_takeover_concurrency_test.go:447: old owner committed persistent publications after takeover in 100/100 iterations
+--- FAIL: TestTakeoverRace_OldSessionPublishTransient (3.72s)
+    session_takeover_concurrency_test.go:459: transient publish race failure iteration=0 outcome={publishErr:0x7ff79a0a3330 streamLength:0 seq:0 pubsubSeen:false newOwnerSeen:true oldAckSeen:false duplicates:1 timeline:publishStart=2026-12-22T12:00:44.1534839+08:00 takeoverStart=2026-12-22T12:00:44.1534839+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:44.1681912+08:00 handlerDone=2026-12-22T12:00:44.1687082+08:00} timeline=publishStart=2026-12-22T12:00:44.1534839+08:00 takeoverStart=2026-12-22T12:00:44.1534839+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:44.1681912+08:00 handlerDone=2026-12-22T12:00:44.1687082+08:00
+    session_takeover_concurrency_test.go:463: transient publish race timeline=publishStart=2026-12-22T12:00:44.1534839+08:00 takeoverStart=2026-12-22T12:00:44.1534839+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:44.1681912+08:00 handlerDone=2026-12-22T12:00:44.1687082+08:00 streamLength=0 seq=0 pubsubSeen=false newOwnerSeen=true oldAckSeen=false duplicates=1 publishErr=session not attached
+    session_takeover_concurrency_test.go:459: transient publish race failure iteration=1 outcome={publishErr:0x7ff79a0a3330 streamLength:0 seq:0 pubsubSeen:false newOwnerSeen:true oldAckSeen:false duplicates:1 timeline:publishStart=2026-12-22T12:00:44.1828849+08:00 takeoverStart=2026-12-22T12:00:44.1828849+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:44.1922162+08:00 handlerDone=2026-12-22T12:00:44.1928192+08:00} timeline=publishStart=2026-12-22T12:00:44.1828849+08:00 takeoverStart=2026-12-22T12:00:44.1828849+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:44.1922162+08:00 handlerDone=2026-12-22T12:00:44.1928192+08:00
+    session_takeover_concurrency_test.go:459: transient publish race failure iteration=2 outcome={publishErr:0x7ff79a0a3330 streamLength:0 seq:0 pubsubSeen:false newOwnerSeen:true oldAckSeen:false duplicates:1 timeline:publishStart=2026-12-22T12:00:44.2013626+08:00 takeoverStart=2026-12-22T12:00:44.2013626+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:44.2106942+08:00 handlerDone=2026-12-22T12:00:44.2112132+08:00} timeline=publishStart=2026-12-22T12:00:44.2013626+08:00 takeoverStart=2026-12-22T12:00:44.2013626+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:44.2106942+08:00 handlerDone=2026-12-22T12:00:44.2112132+08:00
+    session_takeover_concurrency_test.go:468: old owner committed transient publications after takeover in 100/100 iterations
+2026/12/22 12:00:49 WARN cluster repair failed error="context canceled"
+--- FAIL: TestTakeoverRace_OldSessionRPC_Cancellable (2.72s)
+    session_takeover_concurrency_test.go:553: cancellable RPC race failure iteration=0 outcome={contextCanceledAfterTakeover:false sideEffects:1 handlerErr:0x7ff79a0a3330 replySeen:false timeline:rpcStart=2026-12-22T12:00:47.8506651+08:00 takeoverStart=2026-12-22T12:00:47.8506651+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:47.8585347+08:00 contextCanceledAfterTakeover=false handlerDone=2026-12-22T12:00:47.8585347+08:00}
+    session_takeover_concurrency_test.go:557: cancellable RPC race outcome={contextCanceledAfterTakeover:false sideEffects:1 handlerErr:0x7ff79a0a3330 replySeen:false timeline:rpcStart=2026-12-22T12:00:47.8506651+08:00 takeoverStart=2026-12-22T12:00:47.8506651+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:47.8585347+08:00 contextCanceledAfterTakeover=false handlerDone=2026-12-22T12:00:47.8585347+08:00}
+    session_takeover_concurrency_test.go:553: cancellable RPC race failure iteration=1 outcome={contextCanceledAfterTakeover:false sideEffects:1 handlerErr:0x7ff79a0a3330 replySeen:false timeline:rpcStart=2026-12-22T12:00:47.8600633+08:00 takeoverStart=2026-12-22T12:00:47.8600633+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:47.8658388+08:00 contextCanceledAfterTakeover=false handlerDone=2026-12-22T12:00:47.8665105+08:00}
+    session_takeover_concurrency_test.go:553: cancellable RPC race failure iteration=2 outcome={contextCanceledAfterTakeover:false sideEffects:1 handlerErr:0x7ff79a0a3330 replySeen:false timeline:rpcStart=2026-12-22T12:00:47.867536+08:00 takeoverStart=2026-12-22T12:00:47.867536+08:00 leaseCASAndTakeoverDone=2026-12-22T12:00:47.8731717+08:00 contextCanceledAfterTakeover=false handlerDone=2026-12-22T12:00:47.8737997+08:00}
+    session_takeover_concurrency_test.go:561: takeover did not cancel in-flight cancellable RPC after takeover in 100/100 iterations
+2026/12/22 12:00:53 WARN RPC request timeout channel=race:rpc-timeout-5d0b6aad-069b-491f-9fc0-9433106395d3 method=execute timeout=100ms duration=100.5725ms
+2026/12/22 12:00:53 WARN RPC request timeout channel=race:rpc-timeout-5e0eeef3-8701-4016-ae69-e3679f60a27b method=execute timeout=100ms duration=100.4841ms
+2026/12/22 12:00:53 WARN RPC request timeout channel=race:rpc-timeout-d6e413d8-9db0-425c-a15e-090574a5d0c6 method=execute timeout=100ms duration=100.4179ms
+2026/12/22 12:00:53 WARN RPC request timeout channel=race:rpc-timeout-3056faee-e5bb-4d18-9efd-f90e8aec7c18 method=execute timeout=100ms duration=100.0032ms
+2026/12/22 12:00:53 WARN RPC request timeout channel=race:rpc-timeout-b0c9acfd-38a5-4ea1-a8ea-c5fa40dc1f15 method=execute timeout=100ms duration=100.3401ms
+2026/12/22 12:00:53 WARN RPC request timeout channel=race:rpc-timeout-d468610b-bd96-44a2-9338-9b9c5b695544 method=execute timeout=100ms duration=100.5927ms
+2026/12/22 12:00:54 WARN RPC request timeout channel=race:rpc-timeout-f3305f25-ffd7-45bc-bd6c-ee9790f50b79 method=execute timeout=100ms duration=100.0769ms
+2026/12/22 12:00:54 WARN RPC request timeout channel=race:rpc-timeout-52f9bf24-9bc7-401c-b3d8-c7ee1f094a26 method=execute timeout=100ms duration=100.1786ms
+2026/12/22 12:00:54 WARN RPC request timeout channel=race:rpc-timeout-e4567e55-7439-4daa-96b4-12569c7fd436 method=execute timeout=100ms duration=100.3945ms
+2026/12/22 12:00:54 WARN RPC request timeout channel=race:rpc-timeout-e5455915-10e4-4163-b7f9-de232a3c1cd8 method=execute timeout=100ms duration=100.4106ms
+2026/12/22 12:00:54 WARN RPC request timeout channel=race:rpc-timeout-a95e8cc7-b3c5-4d10-b2e6-b6027634ccb6 method=execute timeout=100ms duration=100.2171ms
+2026/12/22 12:00:54 WARN RPC request timeout channel=race:rpc-timeout-fbc495d8-4a91-41b2-9cf9-79388653ea3c method=execute timeout=100ms duration=100.4886ms
+2026/12/22 12:00:54 WARN RPC request timeout channel=race:rpc-timeout-a0d67fa3-e790-49fa-a902-7f8733aacbac method=execute timeout=100ms duration=101.0001ms
+2026/12/22 12:00:54 WARN RPC request timeout channel=race:rpc-timeout-5e06422d-5369-481a-87a9-ddd730d63b89 method=execute timeout=100ms duration=100.4591ms
+2026/12/22 12:00:54 WARN RPC request timeout channel=race:rpc-timeout-812f806e-c3b4-4fa0-9875-63628b111884 method=execute timeout=100ms duration=100.3116ms
+2026/12/22 12:00:54 WARN RPC request timeout channel=race:rpc-timeout-21b53508-1492-432a-8c92-e81415d2f2d0 method=execute timeout=100ms duration=100.3213ms
+2026/12/22 12:00:55 WARN RPC request timeout channel=race:rpc-timeout-f681034f-c370-4435-a99a-388f611aa651 method=execute timeout=100ms duration=100.5722ms
+2026/12/22 12:00:55 WARN RPC request timeout channel=race:rpc-timeout-b6e12cc1-7811-43c5-8f08-c4a9be364e46 method=execute timeout=100ms duration=100.0922ms
+2026/12/22 12:00:55 WARN RPC request timeout channel=race:rpc-timeout-9b7cfa78-6b04-40f1-a5ec-6a097c14b8b3 method=execute timeout=100ms duration=100.4796ms
+2026/12/22 12:00:55 WARN RPC request timeout channel=race:rpc-timeout-7982063b-4438-4916-8632-285be0cb555a method=execute timeout=100ms duration=100.2629ms
+2026/12/22 12:00:55 WARN RPC request timeout channel=race:rpc-timeout-93bebdcf-6d11-41f5-9e81-4a8650091094 method=execute timeout=100ms duration=100.6596ms
+2026/12/22 12:00:55 WARN RPC request timeout channel=race:rpc-timeout-451c5831-12f6-4d6a-b21e-8eac44000ad7 method=execute timeout=100ms duration=100.2365ms
+2026/12/22 12:00:55 WARN RPC request timeout channel=race:rpc-timeout-00768d9e-b872-4637-855b-9e944f4e528e method=execute timeout=100ms duration=100.5338ms
+2026/12/22 12:00:55 WARN RPC request timeout channel=race:rpc-timeout-c12cc8c5-0143-42b1-aada-bcff8b978ea6 method=execute timeout=100ms duration=100.3555ms
+2026/12/22 12:00:55 WARN RPC request timeout channel=race:rpc-timeout-bb0257d5-840d-479f-9916-5d04e414f7c7 method=execute timeout=100ms duration=100.2715ms
+2026/12/22 12:00:55 WARN RPC request timeout channel=race:rpc-timeout-f60c29fc-3dd5-4ccf-9c53-60587e346d55 method=execute timeout=100ms duration=100.48ms
+2026/12/22 12:00:56 WARN RPC request timeout channel=race:rpc-timeout-a0575768-cc5d-4b11-915a-29786c85c26c method=execute timeout=100ms duration=100.5226ms
+2026/12/22 12:00:56 WARN RPC request timeout channel=race:rpc-timeout-1c63c1e5-8a50-4cbb-80bd-ed6df79257dd method=execute timeout=100ms duration=100.7374ms
+2026/12/22 12:00:56 WARN RPC request timeout channel=race:rpc-timeout-d57b4714-4cf6-42d1-9207-1da34c5f6c7a method=execute timeout=100ms duration=100.8728ms
+2026/12/22 12:00:56 WARN RPC request timeout channel=race:rpc-timeout-a302b343-4568-4e10-850a-26632d8a3d31 method=execute timeout=100ms duration=100.5741ms
+2026/12/22 12:00:56 WARN RPC request timeout channel=race:rpc-timeout-4692465a-72cd-4dd5-b7b8-b976fa9c5141 method=execute timeout=100ms duration=100.3065ms
+2026/12/22 12:00:56 WARN RPC request timeout channel=race:rpc-timeout-1526ce3d-f10c-49c5-a2ba-7422524d8a44 method=execute timeout=100ms duration=100.4355ms
+2026/12/22 12:00:56 WARN RPC request timeout channel=race:rpc-timeout-e468d47d-b1d2-4f10-8a88-ac8cab83801c method=execute timeout=100ms duration=100.7014ms
+2026/12/22 12:00:56 WARN RPC request timeout channel=race:rpc-timeout-812ee3b7-3061-4d49-b36e-775b23807c07 method=execute timeout=100ms duration=100.2941ms
+2026/12/22 12:00:56 WARN RPC request timeout channel=race:rpc-timeout-d4d34221-9b70-4e95-8c90-eaf197255239 method=execute timeout=100ms duration=100.5682ms
+2026/12/22 12:00:56 WARN RPC request timeout channel=race:rpc-timeout-20519c9c-e5bb-472e-88eb-360a34503b31 method=execute timeout=100ms duration=100.4859ms
+2026/12/22 12:00:57 WARN RPC request timeout channel=race:rpc-timeout-bc76f268-9fcd-4fb1-801b-e4f6f1a94229 method=execute timeout=100ms duration=100.6745ms
+2026/12/22 12:00:57 WARN RPC request timeout channel=race:rpc-timeout-7d72be91-db1b-4d6b-90eb-b297872929be method=execute timeout=100ms duration=100.8122ms
+2026/12/22 12:00:57 WARN RPC request timeout channel=race:rpc-timeout-c4bd8cd7-2335-4be6-ba6b-18b68049d910 method=execute timeout=100ms duration=100.2118ms
+2026/12/22 12:00:57 WARN RPC request timeout channel=race:rpc-timeout-66b04ff6-af34-49e3-baf2-5823d376d7c8 method=execute timeout=100ms duration=100.3974ms
+2026/12/22 12:00:57 WARN RPC request timeout channel=race:rpc-timeout-4c50c0b1-6180-48b4-ad48-5ddfccdfc7cd method=execute timeout=100ms duration=100.0771ms
+2026/12/22 12:00:57 WARN RPC request timeout channel=race:rpc-timeout-010434cc-9c16-4dfe-a457-fed117e23832 method=execute timeout=100ms duration=100.2803ms
+2026/12/22 12:00:57 WARN RPC request timeout channel=race:rpc-timeout-ec9498e1-442d-4b0d-b5ab-af17539e3e31 method=execute timeout=100ms duration=100.5082ms
+2026/12/22 12:00:57 WARN RPC request timeout channel=race:rpc-timeout-8bb2c768-3131-495f-9eb3-0c794b0f4603 method=execute timeout=100ms duration=100.7708ms
+2026/12/22 12:00:57 WARN RPC request timeout channel=race:rpc-timeout-5eaae43d-a9b2-43e7-89e1-909833b24e5c method=execute timeout=100ms duration=100.6871ms
+2026/12/22 12:00:57 WARN RPC request timeout channel=race:rpc-timeout-0b59f830-1a88-41ac-8fa4-2bcc0561a497 method=execute timeout=100ms duration=100.0324ms
+2026/12/22 12:00:58 WARN RPC request timeout channel=race:rpc-timeout-448a253a-1188-4725-9f17-d357a2d69800 method=execute timeout=100ms duration=100.351ms
+2026/12/22 12:00:58 WARN RPC request timeout channel=race:rpc-timeout-7e485d18-667e-4994-890d-df5d19024c11 method=execute timeout=100ms duration=100.3872ms
+2026/12/22 12:00:58 WARN RPC request timeout channel=race:rpc-timeout-e5ff4ac0-2809-431d-b956-edb70b38a5c5 method=execute timeout=100ms duration=100.2817ms
+2026/12/22 12:00:58 WARN RPC request timeout channel=race:rpc-timeout-a984b125-26a4-452d-ad10-7c23e33a462a method=execute timeout=100ms duration=100.264ms
+2026/12/22 12:00:58 WARN RPC request timeout channel=race:rpc-timeout-f8271a81-4607-40f8-bdb4-2d567a8a1f72 method=execute timeout=100ms duration=100.5032ms
+2026/12/22 12:00:58 WARN RPC request timeout channel=race:rpc-timeout-761bc6c6-d6ba-4d75-bd26-57413920f9e4 method=execute timeout=100ms duration=100.4173ms
+2026/12/22 12:00:58 WARN RPC request timeout channel=race:rpc-timeout-6fb26765-35d1-4261-a797-9e42aed4cc99 method=execute timeout=100ms duration=100.3094ms
+2026/12/22 12:00:58 WARN RPC request timeout channel=race:rpc-timeout-42c1249a-10ec-4c7e-b1d5-f14ba4327717 method=execute timeout=100ms duration=100.2537ms
+2026/12/22 12:00:58 WARN RPC request timeout channel=race:rpc-timeout-c86f9f2b-563a-4dbd-ad00-24592079604a method=execute timeout=100ms duration=100.2838ms
+2026/12/22 12:00:58 WARN RPC request timeout channel=race:rpc-timeout-8844ad5a-9ac3-4d74-a3ab-968db5084580 method=execute timeout=100ms duration=100.3085ms
+2026/12/22 12:00:59 WARN RPC request timeout channel=race:rpc-timeout-2fcd4d75-3fbb-4848-b084-ca3302c6321d method=execute timeout=100ms duration=100.3369ms
+2026/12/22 12:00:59 WARN RPC request timeout channel=race:rpc-timeout-ff33444e-1a49-4f1f-a869-8c03a6dd8be6 method=execute timeout=100ms duration=100.3708ms
+2026/12/22 12:00:59 WARN RPC request timeout channel=race:rpc-timeout-9f41c0b1-ff26-471f-8c83-275ba98924a6 method=execute timeout=100ms duration=100.2825ms
+2026/12/22 12:00:59 WARN RPC request timeout channel=race:rpc-timeout-61f95c74-c141-4bd2-a2a8-962164e3b972 method=execute timeout=100ms duration=100.5056ms
+2026/12/22 12:00:59 WARN RPC request timeout channel=race:rpc-timeout-d400155c-dff6-4bbe-8328-3ad27515e9b4 method=execute timeout=100ms duration=100.5213ms
+2026/12/22 12:00:59 WARN RPC request timeout channel=race:rpc-timeout-373f9407-927c-4e13-97ce-9c81068e0d90 method=execute timeout=100ms duration=100.2582ms
+2026/12/22 12:00:59 WARN RPC request timeout channel=race:rpc-timeout-f73d650a-81bb-47c2-b54f-b8fd4f3881cb method=execute timeout=100ms duration=100.8974ms
+2026/12/22 12:00:59 WARN RPC request timeout channel=race:rpc-timeout-873c4963-82df-4360-b5f4-1e36d73b95d7 method=execute timeout=100ms duration=100.1832ms
+2026/12/22 12:00:59 WARN RPC request timeout channel=race:rpc-timeout-3f2a5805-1555-46d3-a331-c39081169e67 method=execute timeout=100ms duration=100.5391ms
+2026/12/22 12:01:00 WARN RPC request timeout channel=race:rpc-timeout-d2a12589-6b2c-4964-b687-6759ecca15f9 method=execute timeout=100ms duration=100.528ms
+2026/12/22 12:01:00 WARN RPC request timeout channel=race:rpc-timeout-652b495e-2dc9-48b8-abde-b13503a098c6 method=execute timeout=100ms duration=100.1935ms
+2026/12/22 12:01:00 WARN RPC request timeout channel=race:rpc-timeout-7a638e96-9642-4e66-8361-c31b6516a595 method=execute timeout=100ms duration=100.1694ms
+2026/12/22 12:01:00 WARN RPC request timeout channel=race:rpc-timeout-9c5851c2-651b-4b97-93bd-ae83f12e670a method=execute timeout=100ms duration=100.5199ms
+2026/12/22 12:01:00 WARN RPC request timeout channel=race:rpc-timeout-0051ff31-e360-47c4-afbe-644ac75eaf73 method=execute timeout=100ms duration=100.4615ms
+2026/12/22 12:01:00 WARN RPC request timeout channel=race:rpc-timeout-aa7d7a2a-818d-46f1-8fa0-0cee62d7a96d method=execute timeout=100ms duration=100.68ms
+2026/12/22 12:01:00 WARN RPC request timeout channel=race:rpc-timeout-c1503f1e-c304-415d-a5bd-cbc9d45ebc10 method=execute timeout=100ms duration=100.0666ms
+2026/12/22 12:01:00 WARN RPC request timeout channel=race:rpc-timeout-819d9f4a-cf43-4130-ab70-e85510345956 method=execute timeout=100ms duration=100.2278ms
+2026/12/22 12:01:00 WARN RPC request timeout channel=race:rpc-timeout-21200cf1-86c5-41a4-b13a-e40ffa0fc2a4 method=execute timeout=100ms duration=100.0854ms
+2026/12/22 12:01:00 WARN RPC request timeout channel=race:rpc-timeout-546e66ee-6787-4e3b-9ef8-ac1b1454262f method=execute timeout=100ms duration=100.0183ms
+2026/12/22 12:01:01 WARN RPC request timeout channel=race:rpc-timeout-df134cd2-d075-4378-b461-9baa8ba538c4 method=execute timeout=100ms duration=100.5196ms
+2026/12/22 12:01:01 WARN RPC request timeout channel=race:rpc-timeout-e898a048-520e-4cce-8aa5-31a654284502 method=execute timeout=100ms duration=100.2154ms
+2026/12/22 12:01:01 WARN RPC request timeout channel=race:rpc-timeout-f1506659-b2d7-4cd1-8d3d-d9c20dabdc87 method=execute timeout=100ms duration=100.3617ms
+2026/12/22 12:01:01 WARN RPC request timeout channel=race:rpc-timeout-377edc6d-ff8a-48bf-be5d-6832e8a58cf5 method=execute timeout=100ms duration=100.0734ms
+2026/12/22 12:01:01 WARN RPC request timeout channel=race:rpc-timeout-fc69fcdf-3252-4609-9a65-5a50512cd27a method=execute timeout=100ms duration=100.3189ms
+2026/12/22 12:01:01 WARN RPC request timeout channel=race:rpc-timeout-79904e8e-5574-4be8-a92a-de841b3b41aa method=execute timeout=100ms duration=100.0534ms
+2026/12/22 12:01:01 WARN RPC request timeout channel=race:rpc-timeout-ba0651b0-ff93-44cf-942e-7eceb04a4d52 method=execute timeout=100ms duration=100.2729ms
+2026/12/22 12:01:01 WARN RPC request timeout channel=race:rpc-timeout-a070d2ff-ba4f-4462-ac2f-78cd40e7ee6b method=execute timeout=100ms duration=101.1967ms
+2026/12/22 12:01:01 WARN RPC request timeout channel=race:rpc-timeout-f9d6c30d-7288-4967-b090-8cab6cbb5fbb method=execute timeout=100ms duration=100.1593ms
+2026/12/22 12:01:01 WARN RPC request timeout channel=race:rpc-timeout-cc277469-3542-4753-b2f5-85a195de6574 method=execute timeout=100ms duration=100.0831ms
+2026/12/22 12:01:02 WARN RPC request timeout channel=race:rpc-timeout-10869887-7db9-4a41-961c-887980a69b1e method=execute timeout=100ms duration=100.0693ms
+2026/12/22 12:01:02 WARN RPC request timeout channel=race:rpc-timeout-5111502d-91a5-4ec4-b93f-ff3e0925eebd method=execute timeout=100ms duration=100.1239ms
+2026/12/22 12:01:02 WARN RPC request timeout channel=race:rpc-timeout-53fef47e-6553-49d1-816e-656ed6a35a9b method=execute timeout=100ms duration=100.7985ms
+2026/12/22 12:01:02 WARN RPC request timeout channel=race:rpc-timeout-d013f612-2815-4571-86c9-3ef3be48d342 method=execute timeout=100ms duration=100.537ms
+2026/12/22 12:01:02 WARN RPC request timeout channel=race:rpc-timeout-48ae0333-418e-453e-9423-f118b156cfba method=execute timeout=100ms duration=100.1059ms
+2026/12/22 12:01:02 WARN RPC request timeout channel=race:rpc-timeout-18793762-5b26-45e5-bf90-8a9888102d77 method=execute timeout=100ms duration=100.4683ms
+2026/12/22 12:01:02 WARN RPC request timeout channel=race:rpc-timeout-23e2f9e4-6fec-46ab-aab6-bff9581b926e method=execute timeout=100ms duration=100.5225ms
+2026/12/22 12:01:02 WARN RPC request timeout channel=race:rpc-timeout-649f3128-6ada-4535-be5f-d47519b3c942 method=execute timeout=100ms duration=100.2128ms
+2026/12/22 12:01:02 WARN RPC request timeout channel=race:rpc-timeout-a6793cd5-014e-4ef5-9321-dea43b267059 method=execute timeout=100ms duration=100.4419ms
+2026/12/22 12:01:02 WARN RPC request timeout channel=race:rpc-timeout-f507ec54-44a6-4a04-ae59-5a25e027181d method=execute timeout=100ms duration=100.6158ms
+2026/12/22 12:01:03 WARN RPC request timeout channel=race:rpc-timeout-986475c0-e94f-4ed4-9905-1467c2b986f1 method=execute timeout=100ms duration=100.5164ms
+2026/12/22 12:01:03 WARN RPC request timeout channel=race:rpc-timeout-2d2844f8-1a80-486d-be31-0d258b88ec76 method=execute timeout=100ms duration=100.3838ms
+2026/12/22 12:01:03 WARN RPC request timeout channel=race:rpc-timeout-6b21bcdf-658d-48f0-af58-7e3bed951b49 method=execute timeout=100ms duration=100.5639ms
+2026/12/22 12:01:03 WARN RPC request timeout channel=race:rpc-timeout-2e31c0f4-7ef3-499d-9b42-26c4c5c340af method=execute timeout=100ms duration=100.6884ms
+2026/12/22 12:01:03 WARN RPC request timeout channel=race:rpc-timeout-4798e061-31b2-4582-8989-ccefaccbbe85 method=execute timeout=100ms duration=100.244ms
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:07 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+2026/12/22 12:01:08 ERROR send publication error error="session not attached"
+--- FAIL: TestTakeoverRace_OldSessionBroadcast_InFlightWrite (3.52s)
+    session_takeover_concurrency_test.go:805: in-flight write broadcast race failure iteration=0 outcome={oldPublications:1 newOwnerSeen:true newDelivered:0 broadcastErr:<nil> oldTransportClosed:true leaseNodeID:takeover-b leaseIncarnationID:1 timeline:broadcastStart=2026-12-22T12:01:10.8980076+08:00 writeStarted=2026-12-22T12:01:10.898572+08:00 takeoverStart=2026-12-22T12:01:10.898572+08:00 leaseCASAndTakeoverDone=2026-12-22T12:01:10.9095618+08:00 broadcastDone=2026-12-22T12:01:10.9095618+08:00}
+    session_takeover_concurrency_test.go:809: in-flight write broadcast race outcome={oldPublications:1 newOwnerSeen:true newDelivered:0 broadcastErr:<nil> oldTransportClosed:true leaseNodeID:takeover-b leaseIncarnationID:1 timeline:broadcastStart=2026-12-22T12:01:10.8980076+08:00 writeStarted=2026-12-22T12:01:10.898572+08:00 takeoverStart=2026-12-22T12:01:10.898572+08:00 leaseCASAndTakeoverDone=2026-12-22T12:01:10.9095618+08:00 broadcastDone=2026-12-22T12:01:10.9095618+08:00}
+    session_takeover_concurrency_test.go:805: in-flight write broadcast race failure iteration=1 outcome={oldPublications:1 newOwnerSeen:true newDelivered:0 broadcastErr:<nil> oldTransportClosed:true leaseNodeID:takeover-b leaseIncarnationID:1 timeline:broadcastStart=2026-12-22T12:01:10.9143771+08:00 writeStarted=2026-12-22T12:01:10.9149257+08:00 takeoverStart=2026-12-22T12:01:10.9149257+08:00 leaseCASAndTakeoverDone=2026-12-22T12:01:10.92195+08:00 broadcastDone=2026-12-22T12:01:10.92195+08:00}
+    session_takeover_concurrency_test.go:805: in-flight write broadcast race failure iteration=2 outcome={oldPublications:1 newOwnerSeen:true newDelivered:0 broadcastErr:<nil> oldTransportClosed:true leaseNodeID:takeover-b leaseIncarnationID:1 timeline:broadcastStart=2026-12-22T12:01:10.9272323+08:00 writeStarted=2026-12-22T12:01:10.9278415+08:00 takeoverStart=2026-12-22T12:01:10.9278415+08:00 leaseCASAndTakeoverDone=2026-12-22T12:01:10.9338275+08:00 broadcastDone=2026-12-22T12:01:10.9338275+08:00}
+    session_takeover_concurrency_test.go:813: old transport received publication after fence during in-flight write in 100/100 iterations
+2026/12/22 12:01:14 ERROR send publication error error="session not attached"
+2026/12/22 12:01:14 ERROR send publication error error="session not attached"
+2026/12/22 12:01:14 ERROR send publication error error="session not attached"
+2026/12/22 12:01:14 ERROR send publication error error="session not attached"
+2026/12/22 12:01:14 ERROR send publication error error="session not attached"
+2026/12/22 12:01:15 ERROR send publication error error="session not attached"
+2026/12/22 12:01:15 ERROR send publication error error="session not attached"
+2026/12/22 12:01:15 ERROR send publication error error="session not attached"
+2026/12/22 12:01:15 ERROR send publication error error="session not attached"
+2026/12/22 12:01:15 ERROR send publication error error="session not attached"
+2026/12/22 12:01:15 ERROR send publication error error="session not attached"
+2026/12/22 12:01:15 ERROR send publication error error="session not attached"
+2026/12/22 12:01:15 ERROR send publication error error="session not attached"
+2026/12/22 12:01:15 ERROR send publication error error="session not attached"
+2026/12/22 12:01:16 ERROR send publication error error="session not attached"
+2026/12/22 12:01:16 ERROR send publication error error="session not attached"
+2026/12/22 12:01:16 ERROR send publication error error="session not attached"
+2026/12/22 12:01:16 ERROR send publication error error="session not attached"
+2026/12/22 12:01:16 ERROR send publication error error="session not attached"
+2026/12/22 12:01:16 ERROR send publication error error="session not attached"
+2026/12/22 12:01:16 ERROR send publication error error="session not attached"
+2026/12/22 12:01:16 ERROR send publication error error="session not attached"
+2026/12/22 12:01:16 ERROR send publication error error="session not attached"
+2026/12/22 12:01:17 ERROR send publication error error="session not attached"
+2026/12/22 12:01:17 ERROR send publication error error="session not attached"
+2026/12/22 12:01:17 ERROR send publication error error="session not attached"
+2026/12/22 12:01:17 ERROR send publication error error="session not attached"
+2026/12/22 12:01:17 ERROR send publication error error="session not attached"
+2026/12/22 12:01:17 ERROR send publication error error="session not attached"
+2026/12/22 12:01:17 ERROR send publication error error="session not attached"
+2026/12/22 12:01:17 ERROR send publication error error="session not attached"
+2026/12/22 12:01:17 ERROR send publication error error="session not attached"
+2026/12/22 12:01:18 ERROR send publication error error="session not attached"
+2026/12/22 12:01:18 ERROR send publication error error="session not attached"
+2026/12/22 12:01:18 ERROR send publication error error="session not attached"
+2026/12/22 12:01:18 ERROR send publication error error="session not attached"
+2026/12/22 12:01:18 ERROR send publication error error="session not attached"
+2026/12/22 12:01:18 ERROR send publication error error="session not attached"
+2026/12/22 12:01:18 ERROR send publication error error="session not attached"
+2026/12/22 12:01:18 ERROR send publication error error="session not attached"
+2026/12/22 12:01:18 ERROR send publication error error="session not attached"
+2026/12/22 12:01:19 ERROR send publication error error="session not attached"
+2026/12/22 12:01:19 ERROR send publication error error="session not attached"
+2026/12/22 12:01:19 ERROR send publication error error="session not attached"
+2026/12/22 12:01:19 ERROR send publication error error="session not attached"
+2026/12/22 12:01:19 ERROR send publication error error="session not attached"
+2026/12/22 12:01:19 ERROR send publication error error="session not attached"
+2026/12/22 12:01:19 ERROR send publication error error="session not attached"
+2026/12/22 12:01:19 ERROR send publication error error="session not attached"
+2026/12/22 12:01:20 ERROR send publication error error="session not attached"
+2026/12/22 12:01:20 ERROR send publication error error="session not attached"
+2026/12/22 12:01:20 ERROR send publication error error="session not attached"
+2026/12/22 12:01:20 ERROR send publication error error="session not attached"
+2026/12/22 12:01:20 ERROR send publication error error="session not attached"
+2026/12/22 12:01:20 ERROR send publication error error="session not attached"
+2026/12/22 12:01:20 ERROR send publication error error="session not attached"
+2026/12/22 12:01:20 ERROR send publication error error="session not attached"
+2026/12/22 12:01:20 ERROR send publication error error="session not attached"
+2026/12/22 12:01:21 ERROR send publication error error="session not attached"
+2026/12/22 12:01:21 ERROR send publication error error="session not attached"
+2026/12/22 12:01:21 ERROR send publication error error="session not attached"
+2026/12/22 12:01:21 ERROR send publication error error="session not attached"
+2026/12/22 12:01:21 ERROR send publication error error="session not attached"
+2026/12/22 12:01:21 ERROR send publication error error="session not attached"
+2026/12/22 12:01:21 ERROR send publication error error="session not attached"
+2026/12/22 12:01:21 ERROR send publication error error="session not attached"
+2026/12/22 12:01:21 ERROR send publication error error="session not attached"
+2026/12/22 12:01:22 ERROR send publication error error="session not attached"
+2026/12/22 12:01:22 ERROR send publication error error="session not attached"
+2026/12/22 12:01:22 ERROR send publication error error="session not attached"
+2026/12/22 12:01:22 ERROR send publication error error="session not attached"
+2026/12/22 12:01:22 ERROR send publication error error="session not attached"
+2026/12/22 12:01:22 ERROR send publication error error="session not attached"
+2026/12/22 12:01:22 ERROR send publication error error="session not attached"
+2026/12/22 12:01:22 ERROR send publication error error="session not attached"
+2026/12/22 12:01:22 ERROR send publication error error="session not attached"
+2026/12/22 12:01:23 ERROR send publication error error="session not attached"
+2026/12/22 12:01:23 ERROR send publication error error="session not attached"
+2026/12/22 12:01:23 ERROR send publication error error="session not attached"
+2026/12/22 12:01:23 ERROR send publication error error="session not attached"
+2026/12/22 12:01:23 ERROR send publication error error="session not attached"
+2026/12/22 12:01:23 ERROR send publication error error="session not attached"
+2026/12/22 12:01:23 ERROR send publication error error="session not attached"
+2026/12/22 12:01:23 ERROR send publication error error="session not attached"
+2026/12/22 12:01:24 ERROR send publication error error="session not attached"
+2026/12/22 12:01:24 ERROR send publication error error="session not attached"
+2026/12/22 12:01:24 ERROR send publication error error="session not attached"
+2026/12/22 12:01:24 ERROR send publication error error="session not attached"
+2026/12/22 12:01:24 ERROR send publication error error="session not attached"
+2026/12/22 12:01:24 ERROR send publication error error="session not attached"
+2026/12/22 12:01:24 ERROR send publication error error="session not attached"
+2026/12/22 12:01:24 ERROR send publication error error="session not attached"
+2026/12/22 12:01:24 ERROR send publication error error="session not attached"
+2026/12/22 12:01:25 ERROR send publication error error="session not attached"
+2026/12/22 12:01:25 ERROR send publication error error="session not attached"
+2026/12/22 12:01:25 ERROR send publication error error="session not attached"
+2026/12/22 12:01:25 ERROR send publication error error="session not attached"
+2026/12/22 12:01:25 ERROR send publication error error="session not attached"
+2026/12/22 12:01:25 ERROR send publication error error="session not attached"
+2026/12/22 12:01:25 ERROR send publication error error="session not attached"
+2026/12/22 12:01:28 WARN cluster survey broadcast failed; returning local results only channel=survey.local local_results=1 error="redis unavailable"
+FAIL
+FAIL	github.com/messageloopio/messageloop/internal/runtime	134.010s
+ok  	github.com/messageloopio/messageloop/internal/serverapi	(cached)
+ok  	github.com/messageloopio/messageloop/internal/session	(cached)
+ok  	github.com/messageloopio/messageloop/internal/stream	(cached)
+ok  	github.com/messageloopio/messageloop/internal/survey	(cached)
+ok  	github.com/messageloopio/messageloop/internal/wire	(cached)
+ok  	github.com/messageloopio/messageloop/pkg/redisbroker	(cached)
+ok  	github.com/messageloopio/messageloop/pkg/topics	(cached)
+ok  	github.com/messageloopio/messageloop/pkg/transport/framing	(cached)
+ok  	github.com/messageloopio/messageloop/pkg/transport/grpc	(cached)
+ok  	github.com/messageloopio/messageloop/pkg/transport/kcp	(cached)
+ok  	github.com/messageloopio/messageloop/pkg/transport/quic	(cached)
+ok  	github.com/messageloopio/messageloop/pkg/transport/ws	(cached)
+FAIL

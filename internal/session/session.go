@@ -65,6 +65,19 @@ var (
 	errMarshalerChanged = errors.New("marshaler changed during send")
 )
 
+var broadcastEnqueueHookForTest atomic.Pointer[func()]
+
+// SetBroadcastEnqueueHookForTest installs a test-only observer invoked after
+// a frame is accepted by the send queue and before its write is confirmed.
+// A nil hook restores the default no-op behavior.
+func SetBroadcastEnqueueHookForTest(fn func()) {
+	if fn == nil {
+		broadcastEnqueueHookForTest.Store(nil)
+		return
+	}
+	broadcastEnqueueHookForTest.Store(&fn)
+}
+
 // Session is the recoverable logical connection (KD-K2). The Hub holds this
 // pointer for the lifetime of the session on this node; a local resume only
 // replaces the Attachment, never the Session object.
@@ -759,6 +772,9 @@ func (s *Session) enqueueBytes(ctx context.Context, frameBytes []byte, control b
 				_ = s.Close(DisconnectSlowConsumer)
 			}
 			return err
+		}
+		if hook := broadcastEnqueueHookForTest.Load(); hook != nil {
+			(*hook)()
 		}
 		select {
 		case err := <-frame.done:
