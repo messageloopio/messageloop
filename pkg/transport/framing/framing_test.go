@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -171,5 +172,130 @@ func TestWriterConcurrentFramesIntact(t *testing.T) {
 	require.Len(t, got, writers, "every frame must be present exactly once and intact")
 	for _, p := range payloads {
 		require.True(t, got[string(p)], "frame %q was torn or lost", p)
+	}
+}
+
+type deadlineBlockingWriter struct {
+	mu          sync.Mutex
+	writeCalls  int
+	started     chan struct{}
+	interrupted chan struct{}
+	complete    chan struct{}
+	startOnce   sync.Once
+	intOnce     sync.Once
+}
+
+func newDeadlineBlockingWriter() *deadlineBlockingWriter {
+	return &deadlineBlockingWriter{
+		started:     make(chan struct{}),
+		interrupted: make(chan struct{}),
+		complete:    make(chan struct{}),
+	}
+}
+
+func (w *deadlineBlockingWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	w.writeCalls++
+	call := w.writeCalls
+	w.mu.Unlock()
+	if call == 1 {
+		w.startOnce.Do(func() { close(w.started) })
+		select {
+		case <-w.interrupted:
+			return 0, os.ErrDeadlineExceeded
+		case <-w.complete:
+			return len(p), nil
+		}
+	}
+	return len(p), nil
+}
+
+func (w *deadlineBlockingWriter) SetWriteDeadline(deadline time.Time) error {
+	if !deadline.IsZero() && !deadline.After(time.Now()) {
+		w.intOnce.Do(func() { close(w.interrupted) })
+	}
+	return nil
+}
+
+func TestWriterCloseInterruptsInFlightWrite(t *testing.T) {
+	w := newDeadlineBlockingWriter()
+	sentinel := errors.New("transport closed")
+	fw := NewWriter(w, w.SetWriteDeadline, 5*time.Second, sentinel)
+
+	writeDone := make(chan error, 1)
+	go func() {
+		writeDone <- fw.WriteMany([]byte("in-flight"))
+	}()
+	select {
+	case <-w.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("WriteMany never entered the underlying writer")
+	}
+
+	require.True(t, fw.MarkClosed())
+	fw.InterruptWrites()
+
+	select {
+	case err := <-writeDone:
+		require.ErrorIs(t, err, sentinel, "an interrupted write must map to the transport closed sentinel")
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close did not interrupt the in-flight WriteMany")
+	}
+
+	// The best-effort disconnect frame remains writable after MarkClosed once
+	// the interrupted data write has released the writer lock.
+	require.NoError(t, fw.WriteDisconnectFrame(shared.ProtobufMarshaler{}, protocol.Disconnect{Code: 3500, Reason: "bye"}))
+}
+
+type nonCooperativeBlockingWriter struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (w *nonCooperativeBlockingWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.started) })
+	<-w.release
+	return len(p), nil
+}
+
+func (w *nonCooperativeBlockingWriter) SetWriteDeadline(time.Time) error { return nil }
+
+func TestWriterCloseDoesNotWaitForeverForUncooperativeWrite(t *testing.T) {
+	w := &nonCooperativeBlockingWriter{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	sentinel := errors.New("transport closed")
+	fw := NewWriter(w, w.SetWriteDeadline, 5*time.Second, sentinel)
+
+	writeDone := make(chan error, 1)
+	go func() { writeDone <- fw.WriteMany([]byte("stuck")) }()
+	select {
+	case <-w.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("writer never started")
+	}
+
+	require.True(t, fw.MarkClosed())
+	fw.InterruptWrites()
+
+	disconnectDone := make(chan error, 1)
+	go func() {
+		disconnectDone <- fw.WriteDisconnectFrame(shared.ProtobufMarshaler{}, protocol.Disconnect{Code: 3500, Reason: "bye"})
+	}()
+	select {
+	case err := <-disconnectDone:
+		require.ErrorContains(t, err, "writer busy")
+	case <-time.After(time.Second):
+		t.Fatal("WriteDisconnectFrame blocked behind an uncooperative writer")
+	}
+
+	close(w.release)
+	select {
+	case err := <-writeDone:
+		require.ErrorIs(t, err, sentinel)
+	case <-time.After(2 * time.Second):
+		t.Fatal("WriteMany did not finish after the underlying writer was released")
 	}
 }

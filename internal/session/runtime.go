@@ -6,6 +6,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/messageloopio/messageloop/internal/authz"
@@ -110,6 +111,8 @@ type Runtime interface {
 	// 发布与频道策略
 	Publish(ch string, pub *stream.Publication) (uint64, error)
 	PublishTransient(ch string, pub *stream.Publication) error
+	PublishForSession(ctx context.Context, sessionID string, leaseVersion uint64, ch string, pub *stream.Publication) (uint64, error)
+	PublishTransientForSession(ctx context.Context, sessionID string, leaseVersion uint64, ch string, pub *stream.Publication) error
 	ChannelPolicy(ch string) channel.ChannelPolicy
 	MaxMessageSize() int
 
@@ -263,6 +266,49 @@ func (s *Session) AdoptIdentity(sessionID, namespace, userID, clientID string, s
 	s.mu.Unlock()
 }
 
+// AdoptLeaseVersion records the epoch actually allocated by the directory's
+// atomic CAS. It is used only for the result of this session's own claim, not
+// to adopt a version observed from another owner.
+func (s *Session) AdoptLeaseVersion(leaseVersion uint64) {
+	if leaseVersion == 0 {
+		return
+	}
+	s.mu.Lock()
+	if leaseVersion > s.clusterLeaseVersion {
+		s.clusterLeaseVersion = leaseVersion
+	}
+	s.mu.Unlock()
+}
+
+// ReactivateLease applies an explicit rollback reactivation issued by the
+// cluster control plane. It never reads/adopts a version on its own: the
+// caller must have verified the directory fencing first. Existing operations
+// are cancelled because they are bound to the previous epoch.
+func (s *Session) ReactivateLease(leaseVersion uint64) error {
+	if leaseVersion == 0 {
+		return errors.New("reactivate lease: version is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == SessionClosed || s.state == SessionDetached {
+		return ErrSessionNotAttached
+	}
+	current := s.clusterLeaseVersion
+	if current == 0 {
+		current = 1
+	}
+	if leaseVersion < current {
+		return ErrSessionFenced
+	}
+	if leaseVersion == current {
+		return nil
+	}
+	s.cancelOperationsLocked(ErrSessionOperationFenced)
+	s.clusterLeaseVersion = leaseVersion
+	s.resetOperationContextLocked(s.ctx)
+	return nil
+}
+
 // HasSubscription reports whether the session tracks ch. Exported so
 // leave-root tests that called the unexported hasSubscription keep working
 // after the package move (spec §3.6 "零命中" missed method call sites).
@@ -317,7 +363,13 @@ func (s *Session) Marshal(msg any) ([]byte, error) { return s.marshal(msg) }
 
 // HandleRPC is the exported form of handleRPC for leave-root tests.
 func (s *Session) HandleRPC(ctx context.Context, in *clientpb.InboundMessage, rpcReq *clientpb.RpcRequest) error {
-	return s.handleRPC(ctx, in, rpcReq)
+	c := s.canonical()
+	opCtx, finish, err := c.ensureOperation(ctx)
+	if err != nil {
+		return err
+	}
+	defer finish()
+	return c.handleRPC(opCtx, in, rpcReq)
 }
 
 // HandleUnsubscribe is the exported form of handleUnsubscribe for leave-root tests.

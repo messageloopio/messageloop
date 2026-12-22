@@ -13,6 +13,9 @@ var (
 	// for the session. Callers that hold a local attachment must Fence it
 	// (DisconnectStale) and must not Unbind the new owner's lease.
 	ErrSessionFenced = errors.New("session fenced by another owner")
+	// ErrSessionTakeoverUnknown means the takeover command may or may not have
+	// fenced the old owner. A caller must not roll the lease back blindly.
+	ErrSessionTakeoverUnknown = errors.New("session takeover final state unknown")
 )
 
 // ClusterNodeLease represents the liveness record for a node incarnation.
@@ -93,6 +96,18 @@ type ClusterCommandHandler func(ctx context.Context, cmd *ClusterCommand) (*Clus
 // path in compareAndSwapSessionState.
 type SessionStateCompareAndSwapper interface {
 	CompareAndSwapSessionState(ctx context.Context, expected, desired *ClusterSessionLease, snapshot *ClusterSessionSnapshot, leaseTTL, snapshotTTL time.Duration) (bool, error)
+}
+
+// SessionLeaseVersionAllocator is the persistent-epoch contract used by the
+// production Redis directory. Implementations allocate a never-reused
+// LeaseVersion for every ownership change, including rollback, lease expiry,
+// deletion and recreation. The allocation and the lease write must be atomic.
+//
+// CompareAndSwapSessionLease/CompareAndSwapSessionState may rewrite
+// desired.LeaseVersion to the actually allocated epoch; callers must read it
+// back after a successful CAS.
+type SessionLeaseVersionAllocator interface {
+	NextSessionEpoch(ctx context.Context, sessionID string) (uint64, error)
 }
 
 // SessionLeaseOwnerDeleter is an optional SessionDirectory extension (review

@@ -9,7 +9,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -271,6 +274,123 @@ func TestTransport_WriteTimesOutWhenPeerStopsReading(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("write timeout did not fire: Write kept blocking")
 	}
+}
+
+type firstWriteBlockingListener struct {
+	net.Listener
+	accepted chan *firstWriteBlockingConn
+}
+
+func (l *firstWriteBlockingListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	blocking := &firstWriteBlockingConn{
+		Conn:        conn,
+		started:     make(chan struct{}),
+		interrupted: make(chan struct{}),
+		release:     make(chan struct{}),
+	}
+	l.accepted <- blocking
+	return blocking, nil
+}
+
+type firstWriteBlockingConn struct {
+	net.Conn
+	pending     atomic.Bool
+	started     chan struct{}
+	interrupted chan struct{}
+	release     chan struct{}
+	startOnce   sync.Once
+	intOnce     sync.Once
+	releaseOnce sync.Once
+}
+
+func (c *firstWriteBlockingConn) Write(p []byte) (int, error) {
+	if c.pending.CompareAndSwap(true, false) {
+		c.startOnce.Do(func() { close(c.started) })
+		select {
+		case <-c.interrupted:
+			return 0, os.ErrDeadlineExceeded
+		case <-c.release:
+		}
+	}
+	return c.Conn.Write(p)
+}
+
+func (c *firstWriteBlockingConn) SetWriteDeadline(deadline time.Time) error {
+	if !deadline.IsZero() && !deadline.After(time.Now()) {
+		c.intOnce.Do(func() { close(c.interrupted) })
+	}
+	return c.Conn.SetWriteDeadline(deadline)
+}
+
+func (c *firstWriteBlockingConn) allowWrite() {
+	c.releaseOnce.Do(func() { close(c.release) })
+}
+
+func TestTransport_CloseInterruptsInFlightWrite(t *testing.T) {
+	upgrader := websocket.Upgrader{}
+	transportCh := make(chan *Transport, 1)
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		transportCh <- newTransport(conn, websocket.TextMessage, 5*time.Second)
+	})}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	blockingListener := &firstWriteBlockingListener{
+		Listener: listener,
+		accepted: make(chan *firstWriteBlockingConn, 1),
+	}
+	go func() { _ = server.Serve(blockingListener) }()
+	t.Cleanup(func() { _ = server.Close() })
+
+	dialer := websocket.Dialer{}
+	clientConn, _, err := dialer.Dial("ws://"+blockingListener.Addr().String(), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = clientConn.Close() })
+
+	transport := <-transportCh
+	blockingConn := <-blockingListener.accepted
+	t.Cleanup(blockingConn.allowWrite)
+	blockingConn.pending.Store(true)
+
+	writeDone := make(chan error, 1)
+	go func() { writeDone <- transport.Write([]byte("in-flight")) }()
+	select {
+	case <-blockingConn.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Write never reached the underlying connection")
+	}
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- transport.Close(protocol.Disconnect{Code: 3502, Reason: "takeover"})
+	}()
+	select {
+	case err := <-closeDone:
+		// gorilla marks a connection with an interrupted frame as write-fatal,
+		// so the best-effort close frame may report the same timeout. The
+		// important contract is that Close returns promptly and closes the fd.
+		require.Error(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close blocked behind an in-flight WebSocket write")
+	}
+
+	select {
+	case err := <-writeDone:
+		require.ErrorIs(t, err, ErrTransportClosed)
+	case <-time.After(2 * time.Second):
+		t.Fatal("in-flight WebSocket write was not interrupted by Close")
+	}
+	require.ErrorIs(t, transport.WriteMany([]byte("late")), ErrTransportClosed)
+
+	_, _, err = clientConn.ReadMessage()
+	require.Error(t, err, "the peer connection must be closed even when the best-effort close frame was skipped")
 }
 
 // TestWrapPeerGone pins the write-error classification contract of ADR-0001:

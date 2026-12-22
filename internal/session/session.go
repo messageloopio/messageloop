@@ -82,9 +82,14 @@ func SetBroadcastEnqueueHookForTest(fn func()) {
 // pointer for the lifetime of the session on this node; a local resume only
 // replaces the Attachment, never the Session object.
 type Session struct {
-	mu   sync.RWMutex
-	ctx  context.Context
-	user string // authenticated user ID, empty before connect
+	mu  sync.RWMutex
+	ctx context.Context
+	// opCtx/opCancel are the current ownership/attachment operation lifetime.
+	// Every admitted inbound operation derives its context from opCtx; Fence,
+	// Close, Detach and an explicit lease re-activation cancel it.
+	opCtx    context.Context
+	opCancel context.CancelCauseFunc
+	user     string // authenticated user ID, empty before connect
 	// namespace is the multi-tenant scope resolved at connect time (auth
 	// proxy UserInfo.namespace, falling back to the static server.namespace).
 	// Every client-visible channel must live under it ("ns:topic"); the
@@ -320,6 +325,9 @@ func (s *Session) Attach(att *Attachment) error {
 		queue = newSendQueue()
 		s.out = queue
 	}
+	if wasDetached || s.opCtx == nil {
+		s.resetOperationContextLocked(s.ctx)
+	}
 	s.stopHeartbeatLocked()
 	s.mu.Unlock()
 
@@ -351,6 +359,7 @@ func (s *Session) Detach(reason Disconnect) {
 	s.state = SessionDetached
 	s.stopHeartbeatLocked()
 	s.stopWriterLocked()
+	s.cancelOperationsLocked(ErrSessionOperationFenced)
 	att := s.attachment
 	s.attachment = nil
 	s.mu.Unlock()
@@ -364,10 +373,27 @@ func (s *Session) Detach(reason Disconnect) {
 // subscriptions and the hub entry are removed, the attachment is closed —
 // but the Directory is not unbound and presence is not left, because the
 // session now belongs to the new owner. Idempotent on a Closed session.
+//
+// Fence retains the legacy cleanup-rollback behavior for callers that need
+// to keep an evicted local session alive after a partial failure. Production
+// ownership-transfer paths must use FenceForTakeover so a failed cleanup can
+// never reopen a session after its lease has moved.
 func (s *Session) Fence(reason Disconnect) error {
+	return s.fence(reason, true)
+}
+
+// FenceForTakeover is the fail-closed ownership-transfer fence. It closes the
+// session, cancels all operations, interrupts the transport before local
+// subscription cleanup, and never restores the session if cleanup fails.
+// Idempotent on a Closed session.
+func (s *Session) FenceForTakeover(reason Disconnect) error {
+	return s.fence(reason, false)
+}
+
+func (s *Session) fence(reason Disconnect, allowRollback bool) error {
 	c := s.canonical()
 	if c != s {
-		return c.Fence(reason)
+		return c.fence(reason, allowRollback)
 	}
 	s.mu.Lock()
 	if s.state == SessionClosed {
@@ -377,6 +403,7 @@ func (s *Session) Fence(reason Disconnect) error {
 	s.state = SessionClosed
 	s.stopHeartbeatLocked()
 	s.stopWriterLocked()
+	s.cancelOperationsLocked(fmt.Errorf("%w: %w", ErrSessionFenced, ErrSessionOperationFenced))
 	channels := make([]string, 0, len(s.subscribedChannels))
 	for ch := range s.subscribedChannels {
 		channels = append(channels, ch)
@@ -390,6 +417,11 @@ func (s *Session) Fence(reason Disconnect) error {
 	// is left behind; track which channels were actually removed from the hub
 	// for rollback and shared projection adjustment.
 	var fenceErrs []error
+	if !allowRollback && att != nil && att.Transport != nil {
+		if err := att.Transport.Close(reason); err != nil {
+			fenceErrs = append(fenceErrs, fmt.Errorf("close transport: %w", err))
+		}
+	}
 	removed := make([]string, 0, len(channels))
 	ephemeralByChannel := make(map[string]bool, len(channels))
 	for _, ch := range channels {
@@ -407,7 +439,7 @@ func (s *Session) Fence(reason Disconnect) error {
 		s.rt.AdjustClusterChannelSubscriptionsTimeout(ch, -1)
 	}
 
-	if len(fenceErrs) > 0 {
+	if len(fenceErrs) > 0 && allowRollback {
 		// Roll back every removed channel (and the projection deltas) so the
 		// session is not left half-fenced, then restore the attachment and
 		// restart the writer: the fence failed, the session is still alive
@@ -428,6 +460,7 @@ func (s *Session) Fence(reason Disconnect) error {
 			s.attachment = att
 			restoredQueue = newSendQueue()
 			s.out = restoredQueue
+			s.resetOperationContextLocked(s.ctx)
 			s.stopHeartbeatLocked()
 		}
 		s.mu.Unlock()
@@ -445,7 +478,7 @@ func (s *Session) Fence(reason Disconnect) error {
 		// protects it from being evicted by a stale takeover.
 		s.rt.Hub().RemoveSessionIfMatches(sessionID, s)
 	}
-	if att != nil && att.Transport != nil {
+	if allowRollback && att != nil && att.Transport != nil {
 		if err := att.Transport.Close(reason); err != nil {
 			fenceErrs = append(fenceErrs, err)
 		}
@@ -469,6 +502,7 @@ func (s *Session) Close(reason Disconnect) error {
 	s.state = SessionClosed
 	s.stopHeartbeatLocked()
 	s.stopWriterLocked()
+	s.cancelOperationsLocked(errSessionClosed)
 	channels := make([]string, 0, len(s.subscribedChannels))
 	for ch := range s.subscribedChannels {
 		channels = append(channels, ch)
@@ -647,7 +681,7 @@ func (s *Session) handleWriteError(att *Attachment, err error) {
 	case errors.Is(err, ErrSessionFenced):
 		// The Directory no longer recognizes this fencing (A1): the session
 		// was taken over. Fence — no Leave, no Unbind.
-		_ = s.Fence(DisconnectStale)
+		_ = s.FenceForTakeover(DisconnectStale)
 	case isPeerClosedError(err):
 		_ = s.Close(DisconnectConnectionClosed)
 	default:

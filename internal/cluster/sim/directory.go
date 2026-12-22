@@ -24,6 +24,7 @@ type Directory struct {
 	mu sync.Mutex
 
 	sessionLeases map[string]*cluster.ClusterSessionLease
+	sessionEpochs map[string]uint64
 	snapshots     map[string]*cluster.ClusterSessionSnapshot
 	nodeLeases    map[nodeIncarnation]*cluster.ClusterNodeLease
 	users         map[string]map[string]struct{}
@@ -42,6 +43,7 @@ type nodeIncarnation struct {
 func NewDirectory() *Directory {
 	return &Directory{
 		sessionLeases: make(map[string]*cluster.ClusterSessionLease),
+		sessionEpochs: make(map[string]uint64),
 		snapshots:     make(map[string]*cluster.ClusterSessionSnapshot),
 		nodeLeases:    make(map[nodeIncarnation]*cluster.ClusterNodeLease),
 		users:         make(map[string]map[string]struct{}),
@@ -50,6 +52,16 @@ func NewDirectory() *Directory {
 
 func (d *Directory) Start(context.Context) error    { return nil }
 func (d *Directory) Shutdown(context.Context) error { return nil }
+
+// NextSessionEpoch reserves one persistent epoch for sessionID. Like the
+// Redis directory, normal CAS operations allocate inline; the counter is not
+// cleared by DeleteSessionLease.
+func (d *Directory) NextSessionEpoch(_ context.Context, sessionID string) (uint64, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.sessionEpochs[sessionID]++
+	return d.sessionEpochs[sessionID], nil
+}
 
 // PutNodeLease stores the node liveness record under (NodeID, IncarnationID).
 func (d *Directory) PutNodeLease(_ context.Context, lease *cluster.ClusterNodeLease, _ time.Duration) error {
@@ -104,6 +116,7 @@ func (d *Directory) CompareAndSwapSessionLease(_ context.Context, expected, desi
 	if !leaseEqual(current, expected) {
 		return false, nil
 	}
+	d.allocateEpochLocked(current, expected, desired)
 	copy := *desired
 	d.sessionLeases[desired.SessionID] = &copy
 	return true, nil
@@ -120,12 +133,39 @@ func (d *Directory) CompareAndSwapSessionState(_ context.Context, expected, desi
 	if !leaseEqual(current, expected) {
 		return false, nil
 	}
+	d.allocateEpochLocked(current, expected, desired)
 	leaseCopy := *desired
 	d.sessionLeases[desired.SessionID] = &leaseCopy
 	if snapshot != nil {
 		d.snapshots[snapshot.SessionID] = copySnapshot(snapshot)
 	}
 	return true, nil
+}
+
+// allocateEpochLocked mirrors the Redis directory's persistent epoch
+// counter: a same-fence refresh keeps the existing version, while every
+// ownership change (including rollback, expiry, deletion and recreation)
+// allocates a strictly larger version. sessionEpochs is intentionally not
+// cleared by DeleteSessionLease.
+func (d *Directory) allocateEpochLocked(current, expected, desired *cluster.ClusterSessionLease) {
+	if current != nil && expected != nil &&
+		current.NodeID == desired.NodeID &&
+		current.IncarnationID == desired.IncarnationID &&
+		desired.LeaseVersion == expected.LeaseVersion {
+		return
+	}
+	floor := desired.LeaseVersion
+	if floor < 1 {
+		floor = 1
+	}
+	if current != nil && current.LeaseVersion+1 > floor {
+		floor = current.LeaseVersion + 1
+	}
+	if d.sessionEpochs[desired.SessionID]+1 > floor {
+		floor = d.sessionEpochs[desired.SessionID] + 1
+	}
+	d.sessionEpochs[desired.SessionID] = floor
+	desired.LeaseVersion = floor
 }
 
 // leaseEqual mirrors the production lease comparison: only the fencing
@@ -319,4 +359,5 @@ var (
 	_ cluster.SessionLeaseOwnerDeleter      = (*Directory)(nil)
 	_ cluster.ClusterSessionLeaseLister     = (*Directory)(nil)
 	_ cluster.ClusterNodeLeaseLister        = (*Directory)(nil)
+	_ cluster.SessionLeaseVersionAllocator  = (*Directory)(nil)
 )

@@ -107,6 +107,12 @@ func (f *fakeRuntime) RemoveSubscription(ch string, c *Session) error {
 
 func (f *fakeRuntime) Publish(string, *stream.Publication) (uint64, error) { return 0, nil }
 func (f *fakeRuntime) PublishTransient(string, *stream.Publication) error  { return nil }
+func (f *fakeRuntime) PublishForSession(context.Context, string, uint64, string, *stream.Publication) (uint64, error) {
+	return 0, nil
+}
+func (f *fakeRuntime) PublishTransientForSession(context.Context, string, uint64, string, *stream.Publication) error {
+	return nil
+}
 func (f *fakeRuntime) ChannelPolicy(string) channel.ChannelPolicy {
 	return channel.DefaultChannelPolicy()
 }

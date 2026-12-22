@@ -7,6 +7,7 @@ package stream
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"google.golang.org/protobuf/types/known/structpb"
@@ -15,6 +16,11 @@ import (
 
 	"github.com/messageloopio/messageloop/internal/occupancy"
 )
+
+// ErrFencedPublishUnsupported is returned when a session-scoped publish asks
+// a broker to enforce distributed ownership but that broker has no
+// authoritative ownership store. Such publishes fail closed.
+var ErrFencedPublishUnsupported = errors.New("broker does not support ownership fencing")
 
 // PayloadKind identifies the original Payload oneof variant of a publication.
 type PayloadKind int
@@ -93,6 +99,24 @@ func (p *Publication) PayloadProtoV2() *sharedv2.Payload {
 // PublicationHandler is called by the broker for each incoming publication
 // on a subscribed channel.
 type PublicationHandler func(ch string, pub *Publication) error
+
+// PublishFence identifies the Session ownership epoch that authorizes one
+// session-originated publish. Server-side/system publishes do not carry a
+// fence and continue to use Broker.Publish / PublishTransient.
+type PublishFence struct {
+	SessionID     string
+	NodeID        string
+	IncarnationID string
+	LeaseVersion  uint64
+}
+
+// FencedBroker is the optional broker capability used for client-session
+// publishes that must be rejected after an ownership takeover. Implementations
+// must validate fence and commit the side effect atomically.
+type FencedBroker interface {
+	PublishFenced(ctx context.Context, ch string, pub *Publication, fence PublishFence) (uint64, error)
+	PublishTransientFenced(ctx context.Context, ch string, pub *Publication, fence PublishFence) error
+}
 
 // OccupancyHandler is invoked for live occupancy events. It must not be the
 // publication handler. Errors are logged; they never fail Join/Leave

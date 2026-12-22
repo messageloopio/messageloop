@@ -20,6 +20,7 @@ import (
 	"github.com/messageloopio/messageloop/internal/occupancy"
 	"github.com/messageloopio/messageloop/internal/proxy"
 	"github.com/messageloopio/messageloop/internal/session"
+	"github.com/messageloopio/messageloop/internal/stream"
 	"github.com/messageloopio/messageloop/pkg/topics"
 	"github.com/messageloopio/messageloop/protocol"
 	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
@@ -724,6 +725,27 @@ func (n *Node) Channels(ctx context.Context) ([]ChannelInfo, error) {
 // Publish sends payload to ch via the broker.
 // Returns the offset assigned to the publication by the broker (0 if history is disabled).
 func (n *Node) Publish(ch string, pub *Publication) (uint64, error) {
+	return n.publishWithFence(context.Background(), ch, pub, nil)
+}
+
+func (n *Node) publishForSession(ctx context.Context, sessionID string, leaseVersion uint64, ch string, pub *Publication) (uint64, error) {
+	fence := n.publishFence(sessionID, leaseVersion)
+	return n.publishWithFence(ctx, ch, pub, fence)
+}
+
+func (n *Node) publishFence(sessionID string, leaseVersion uint64) *stream.PublishFence {
+	if !n.ClusterEnabled() || n.cluster == nil || n.cluster.Backend() != "redis" {
+		return nil
+	}
+	return &stream.PublishFence{
+		SessionID:     sessionID,
+		NodeID:        n.ClusterNodeID(),
+		IncarnationID: n.ClusterIncarnationID(),
+		LeaseVersion:  leaseVersion,
+	}
+}
+
+func (n *Node) publishWithFence(ctx context.Context, ch string, pub *Publication, fence *stream.PublishFence) (uint64, error) {
 	if n.metrics != nil {
 		timer := prometheus.NewTimer(n.metrics.PublishDuration)
 		defer timer.ObserveDuration()
@@ -742,7 +764,17 @@ func (n *Node) Publish(ch string, pub *Publication) (uint64, error) {
 	if pub.HistoryTTL == 0 && pol.HistoryTTL > 0 {
 		pub.HistoryTTL = pol.HistoryTTL
 	}
-	offset, err := n.broker.Publish(ch, pub)
+	var offset uint64
+	var err error
+	if fence == nil {
+		offset, err = n.broker.Publish(ch, pub)
+	} else {
+		fenced, ok := n.broker.(stream.FencedBroker)
+		if !ok {
+			return 0, stream.ErrFencedPublishUnsupported
+		}
+		offset, err = fenced.PublishFenced(ctx, ch, pub, *fence)
+	}
 	if err == nil && n.metrics != nil {
 		n.metrics.MessagesPublished.Inc()
 	}
@@ -753,11 +785,28 @@ func (n *Node) Publish(ch string, pub *Publication) (uint64, error) {
 // broker history. Used for events (e.g. presence join/leave) that must not
 // appear in the recovery message stream.
 func (n *Node) PublishTransient(ch string, pub *Publication) error {
+	return n.publishTransientWithFence(context.Background(), ch, pub, nil)
+}
+
+func (n *Node) publishTransientForSession(ctx context.Context, sessionID string, leaseVersion uint64, ch string, pub *Publication) error {
+	return n.publishTransientWithFence(ctx, ch, pub, n.publishFence(sessionID, leaseVersion))
+}
+
+func (n *Node) publishTransientWithFence(ctx context.Context, ch string, pub *Publication, fence *stream.PublishFence) error {
 	if n.metrics != nil {
 		timer := prometheus.NewTimer(n.metrics.PublishDuration)
 		defer timer.ObserveDuration()
 	}
-	err := n.broker.PublishTransient(ch, pub)
+	var err error
+	if fence == nil {
+		err = n.broker.PublishTransient(ch, pub)
+	} else {
+		fenced, ok := n.broker.(stream.FencedBroker)
+		if !ok {
+			return stream.ErrFencedPublishUnsupported
+		}
+		err = fenced.PublishTransientFenced(ctx, ch, pub, *fence)
+	}
 	if err == nil && n.metrics != nil {
 		n.metrics.MessagesPublished.Inc()
 	}
@@ -865,6 +914,9 @@ func (n *Node) ProxyRPC(ctx context.Context, channel, method string, req *proxy.
 	p := n.FindProxy(channel, method)
 	if p == nil {
 		return nil, proxy.ErrNoProxyFound
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("%w: %w", proxy.ErrNotInvoked, err)
 	}
 	return p.RPC(ctx, req)
 }

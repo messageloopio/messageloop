@@ -67,6 +67,10 @@ func (t *Transport) Close(disconnect protocol.Disconnect) error {
 	if !t.w.MarkClosed() {
 		return nil
 	}
+	// Wake an in-flight WriteMany promptly; the disconnect frame below is
+	// best-effort and bounded, then the connection close unblocks any
+	// remaining I/O.
+	t.w.InterruptWrites()
 
 	// Best-effort disconnect envelope so the client can decode the reason
 	// from the stream before the session is torn down.

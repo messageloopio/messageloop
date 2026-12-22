@@ -743,7 +743,7 @@ func TestResumeRemoteSession_TakeoverFailureRollsBackCAS(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "node-b", lease.NodeID)
 	require.Equal(t, "inc-b", lease.IncarnationID)
-	require.Equal(t, uint64(7), lease.LeaseVersion)
+	require.Equal(t, uint64(9), lease.LeaseVersion, "rollback must allocate a fresh epoch, never reuse the original version")
 	require.Equal(t, "node-a", directory.casExpected.NodeID, "rollback CAS must expect the claimed lease")
 	require.Equal(t, uint64(8), directory.casExpected.LeaseVersion, "rollback CAS must expect the claimed version")
 }
@@ -834,7 +834,7 @@ func TestResumeRemoteSession_NodeLeaseLookupErrorStillRollsBack(t *testing.T) {
 	lease, err := directory.GetSessionLease(context.Background(), "sess-lookup")
 	require.NoError(t, err)
 	require.Equal(t, "node-b", lease.NodeID)
-	require.Equal(t, uint64(7), lease.LeaseVersion)
+	require.Equal(t, uint64(9), lease.LeaseVersion, "rollback must allocate a fresh epoch even when the node lease lookup failed")
 }
 
 // --- PR-KA-D3: takeover observability (bind_fenced_total / evict_lag / session_dual_activation_seconds) ---

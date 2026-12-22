@@ -47,6 +47,7 @@ type Transport struct {
 	closeOnce    sync.Once
 	writeTimeout time.Duration
 	sendCh       chan sendRequest
+	workerDone   chan struct{}
 }
 
 func (t *Transport) Write(message []byte) error {
@@ -80,10 +81,22 @@ func (t *Transport) WriteMany(messages ...[]byte) error {
 		copied := make(rawFrame, len(messages[i]))
 		copy(copied, messages[i])
 		if err := t.sendWithTimeout(copied); err != nil {
+			if t.isClosed() {
+				return ErrTransportClosed
+			}
 			return err
+		}
+		if t.isClosed() {
+			return ErrTransportClosed
 		}
 	}
 	return nil
+}
+
+func (t *Transport) isClosed() bool {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.closed
 }
 
 func (t *Transport) sendWithTimeout(msg rawFrame) error {
@@ -115,6 +128,9 @@ func (t *Transport) sendWithBudget(req sendRequest, timeout time.Duration) error
 	timer.Reset(timeout)
 	select {
 	case err := <-errCh:
+		if err == nil && t.isClosed() && !req.disconnect {
+			return ErrTransportClosed
+		}
 		return err
 	case <-t.closeCh:
 		// The transport is closing; the worker may have exited before
@@ -187,11 +203,13 @@ func newGRPCTransport(
 		// writer goroutine to the gRPC worker, never a second bounded buffer.
 		// A deeper queue would delay the slow-consumer disconnect (3512) so
 		// far that the client cannot observe it (PR-KA-B1 §7).
-		sendCh: make(chan sendRequest, 1),
+		sendCh:     make(chan sendRequest, 1),
+		workerDone: make(chan struct{}),
 	}
 	// Single worker goroutine serializes all sends to the gRPC stream. It is
 	// shut down via closeCh; sendCh is never closed.
 	go func() {
+		defer close(t.workerDone)
 		for {
 			select {
 			case req := <-t.sendCh:

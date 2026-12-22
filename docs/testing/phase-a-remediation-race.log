@@ -1,0 +1,9 @@
+command: go test -race -timeout 30m ./internal/cluster ./internal/runtime ./internal/session ./pkg/redisbroker ./internal/proxy -count=1
+env: MESSAGELOOP_TEST_REDIS_ADDR=127.0.0.1:6379 MESSAGELOOP_TEST_REDIS_REQUIRED=1
+
+ok  	github.com/messageloopio/messageloop/internal/cluster	1.966s
+ok  	github.com/messageloopio/messageloop/internal/runtime	232.611s
+ok  	github.com/messageloopio/messageloop/internal/session	1.769s
+ok  	github.com/messageloopio/messageloop/pkg/redisbroker	67.932s
+ok  	github.com/messageloopio/messageloop/internal/proxy	6.593s
+exit_code=0

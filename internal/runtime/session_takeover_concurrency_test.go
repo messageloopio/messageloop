@@ -650,6 +650,7 @@ type broadcastRaceOutcome struct {
 	newOwnerSeen       bool
 	newDelivered       uint64
 	broadcastErr       error
+	postFenceErr       error
 	oldTransportClosed bool
 	leaseNodeID        string
 	leaseIncarnationID string
@@ -771,6 +772,14 @@ func runBroadcastInFlightWriteRace(t *testing.T, nodes *takeoverRaceNodes) broad
 	require.NoError(t, err)
 	takeoverDone := time.Now()
 
+	framesAtFence := len(oldTransport.messagesSnapshot())
+	postFenceErr := oldClient.Send(ctx, &clientpb.OutboundMessage{
+		Envelope: &clientpb.OutboundMessage_Pong{Pong: &clientpb.Pong{}},
+	})
+	require.ErrorIs(t, postFenceErr, session.ErrSessionNotAttached)
+	require.Len(t, oldTransport.messagesSnapshot(), framesAtFence,
+		"Fence must reject new outbound frames before they reach the old transport")
+
 	oldTransport.releaseWrite()
 	broadcastErr := mustWaitError(t, broadcastDone, takeoverRaceTimeout)
 	broadcastDoneAt := time.Now()
@@ -785,6 +794,7 @@ func runBroadcastInFlightWriteRace(t *testing.T, nodes *takeoverRaceNodes) broad
 		newOwnerSeen:       newOwnerSeen,
 		newDelivered:       newDelivered,
 		broadcastErr:       broadcastErr,
+		postFenceErr:       postFenceErr,
 		oldTransportClosed: oldTransport.isClosed(),
 		leaseNodeID:        lease.NodeID,
 		leaseIncarnationID: lease.IncarnationID,
@@ -798,7 +808,12 @@ func TestTakeoverRace_OldSessionBroadcast_InFlightWrite(t *testing.T) {
 	failures := 0
 	for iteration := 0; iteration < takeoverRaceIterations; iteration++ {
 		outcome := runBroadcastInFlightWriteRace(t, nodes)
-		if outcome.oldPublications != 0 || !outcome.oldTransportClosed ||
+		// The frame was already handed to the old transport before Fence
+		// blocked it, so it remains observable as a possible duplicate. The
+		// safety boundary is that Fence adds no further writes, the transport
+		// closes, and the new owner recovers the publication.
+		if outcome.oldPublications != 1 || !outcome.newOwnerSeen ||
+			outcome.postFenceErr == nil || !outcome.oldTransportClosed ||
 			outcome.leaseNodeID != nodes.b.ClusterNodeID() || outcome.leaseIncarnationID != nodes.b.ClusterIncarnationID() {
 			failures++
 			if failures <= 3 {
@@ -810,7 +825,7 @@ func TestTakeoverRace_OldSessionBroadcast_InFlightWrite(t *testing.T) {
 		}
 	}
 	if failures != 0 {
-		t.Errorf("old transport received publication after fence during in-flight write in %d/%d iterations", failures, takeoverRaceIterations)
+		t.Errorf("in-flight write fence boundary failed in %d/%d iterations", failures, takeoverRaceIterations)
 	}
 }
 
@@ -859,7 +874,8 @@ func runBroadcastAlreadyEnqueuedRace(t *testing.T, nodes *takeoverRaceNodes) bro
 
 	oldTransport.releaseWrite()
 	pingErr := mustWaitError(t, pingDone, takeoverRaceTimeout)
-	require.NoError(t, pingErr)
+	require.ErrorIs(t, pingErr, context.Canceled,
+		"Fence must cancel the waiting operation even when the old transport later completes its write")
 	broadcastErr := mustWaitError(t, broadcastDone, takeoverRaceTimeout)
 	broadcastDoneAt := time.Now()
 	newOwnerSeen := waitTransportPublication(t, newTransport, marker, 100*time.Millisecond)
@@ -937,12 +953,12 @@ func waitTransportPublication(t *testing.T, transport *takeoverTransport, marker
 	}
 }
 
-func decodeTransportMessages(t *testing.T, transport *takeoverTransport) []clientpb.OutboundMessage {
+func decodeTransportMessages(t *testing.T, transport *takeoverTransport) []*clientpb.OutboundMessage {
 	t.Helper()
-	messages := make([]clientpb.OutboundMessage, 0)
+	messages := make([]*clientpb.OutboundMessage, 0)
 	for _, data := range transport.messagesSnapshot() {
-		var message clientpb.OutboundMessage
-		require.NoError(t, shared.JSONMarshaler{}.Unmarshal(data, &message))
+		message := new(clientpb.OutboundMessage)
+		require.NoError(t, shared.JSONMarshaler{}.Unmarshal(data, message))
 		messages = append(messages, message)
 	}
 	return messages

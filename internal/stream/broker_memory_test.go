@@ -891,3 +891,27 @@ func TestMemoryBroker_ConcurrentPublishersDeliverInOffsetOrder(t *testing.T) {
 			i, cp.pubs[i-1].Offset, cp.pubs[i].Offset)
 	}
 }
+
+func TestMemoryBrokerFencedPublishFailsClosed(t *testing.T) {
+	broker := NewMemoryBroker(MemoryBrokerOptions{})
+	fenced, ok := broker.(FencedBroker)
+	require.True(t, ok)
+
+	fence := PublishFence{
+		SessionID:     "sess-memory",
+		NodeID:        "node-a",
+		IncarnationID: "inc-a",
+		LeaseVersion:  1,
+	}
+	_, err := fenced.PublishFenced(context.Background(), "dev:memory", &Publication{
+		Payload: []byte("x"),
+		Kind:    PayloadKindText,
+	}, fence)
+	require.ErrorIs(t, err, ErrFencedPublishUnsupported)
+
+	err = fenced.PublishTransientFenced(context.Background(), "dev:memory", &Publication{
+		Payload: []byte("x"),
+		Kind:    PayloadKindText,
+	}, fence)
+	require.ErrorIs(t, err, ErrFencedPublishUnsupported)
+}

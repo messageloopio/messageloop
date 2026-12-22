@@ -1,0 +1,30 @@
+command: go test -timeout 30m ./... -count=1
+env: MESSAGELOOP_TEST_REDIS_ADDR=127.0.0.1:6379 MESSAGELOOP_TEST_REDIS_REQUIRED=1
+
+ok  	github.com/messageloopio/messageloop	0.232s
+ok  	github.com/messageloopio/messageloop/cmd/server	1.719s
+ok  	github.com/messageloopio/messageloop/internal/authz	0.381s
+ok  	github.com/messageloopio/messageloop/internal/channel	0.368s
+ok  	github.com/messageloopio/messageloop/internal/cluster	0.296s
+ok  	github.com/messageloopio/messageloop/internal/cluster/hmac	0.308s
+ok  	github.com/messageloopio/messageloop/internal/cluster/sim	0.397s
+ok  	github.com/messageloopio/messageloop/internal/config	0.415s
+ok  	github.com/messageloopio/messageloop/internal/metrics	0.325s
+?   	github.com/messageloopio/messageloop/internal/occupancy	[no test files]
+ok  	github.com/messageloopio/messageloop/internal/proxy	0.826s
+?   	github.com/messageloopio/messageloop/internal/redistest	[no test files]
+ok  	github.com/messageloopio/messageloop/internal/registryhttp	2.024s
+ok  	github.com/messageloopio/messageloop/internal/runtime	226.904s
+ok  	github.com/messageloopio/messageloop/internal/serverapi	6.033s
+ok  	github.com/messageloopio/messageloop/internal/session	0.681s
+ok  	github.com/messageloopio/messageloop/internal/stream	0.361s
+ok  	github.com/messageloopio/messageloop/internal/survey	0.249s
+ok  	github.com/messageloopio/messageloop/internal/wire	0.233s
+ok  	github.com/messageloopio/messageloop/pkg/redisbroker	69.253s
+ok  	github.com/messageloopio/messageloop/pkg/topics	0.279s
+ok  	github.com/messageloopio/messageloop/pkg/transport/framing	0.397s
+ok  	github.com/messageloopio/messageloop/pkg/transport/grpc	8.019s
+ok  	github.com/messageloopio/messageloop/pkg/transport/kcp	4.869s
+ok  	github.com/messageloopio/messageloop/pkg/transport/quic	4.380s
+ok  	github.com/messageloopio/messageloop/pkg/transport/ws	0.925s
+exit_code=0

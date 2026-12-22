@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -9,6 +10,11 @@ import (
 	proxypb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/proxy/v2"
 	sharedv2 "github.com/messageloopio/messageloop/protocol/genproto/messageloop/shared/v2"
 )
+
+// ErrNotInvoked marks an RPC that was canceled or expired after routing but
+// before the backend Proxy.RPC method was entered. Callers can safely classify
+// it as "not executed", unlike a canceled call that was already invoked.
+var ErrNotInvoked = errors.New("rpc proxy not invoked")
 
 // Proxy defines the interface for proxying RPC requests to backend services.
 type Proxy interface {

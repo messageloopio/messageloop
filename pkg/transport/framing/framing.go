@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/types/known/structpb"
@@ -42,7 +43,7 @@ type Writer struct {
 	closedErr    error                // transport-specific closed sentinel
 	writeMu      sync.Mutex
 	writeTimeout time.Duration
-	closed       bool
+	closed       atomic.Bool
 }
 
 // NewWriter wraps w with the bounded write discipline. closedErr is the
@@ -69,16 +70,28 @@ func (fw *Writer) EffectiveTimeout() time.Duration {
 // WriteMany writes each msg as one length-prefixed frame, serialized with
 // other writes and bounded by one deadline for the whole batch.
 func (fw *Writer) WriteMany(msgs ...[]byte) error {
+	if fw.closed.Load() {
+		return fw.closedErr
+	}
 	fw.writeMu.Lock()
 	defer fw.writeMu.Unlock()
-	if fw.closed {
+	if fw.closed.Load() {
 		return fw.closedErr
 	}
 	timeout := fw.EffectiveTimeout()
 	for _, msg := range msgs {
+		if fw.closed.Load() {
+			return fw.closedErr
+		}
 		fw.setDeadlineLocked(time.Now().Add(timeout))
 		if err := shared.WriteFrame(fw.w, msg); err != nil {
+			if fw.closed.Load() && fw.closedErr != nil {
+				return fw.closedErr
+			}
 			return err
+		}
+		if fw.closed.Load() {
+			return fw.closedErr
 		}
 	}
 	fw.setDeadlineLocked(time.Time{})
@@ -88,21 +101,23 @@ func (fw *Writer) WriteMany(msgs ...[]byte) error {
 // MarkClosed flips the closed flag and reports whether this call was the
 // one that closed it (Close stays idempotent at the adapter level).
 func (fw *Writer) MarkClosed() bool {
-	fw.writeMu.Lock()
-	defer fw.writeMu.Unlock()
-	if fw.closed {
-		return false
-	}
-	fw.closed = true
-	return true
+	return fw.closed.CompareAndSwap(false, true)
 }
 
 // IsClosed reports whether MarkClosed already ran. It backs the transport
 // adapters' Healthy, which session.Attach uses as a synchronous probe.
 func (fw *Writer) IsClosed() bool {
-	fw.writeMu.Lock()
-	defer fw.writeMu.Unlock()
-	return fw.closed
+	return fw.closed.Load()
+}
+
+// InterruptWrites sets an immediate write deadline so a Close can unblock an
+// in-flight WriteMany without waiting for the full write timeout. It is safe
+// to call concurrently with WriteMany; adapters without deadline support
+// still close the underlying connection immediately after this call.
+func (fw *Writer) InterruptWrites() {
+	if fw.setDeadline != nil {
+		_ = fw.setDeadline(time.Now())
+	}
 }
 
 // WriteDisconnectFrame marshals and writes the DISCONNECT_ERROR envelope
@@ -113,12 +128,33 @@ func (fw *Writer) WriteDisconnectFrame(m shared.Marshaler, disconnect protocol.D
 	if err != nil {
 		return err
 	}
-	fw.writeMu.Lock()
+	// Best effort: never let a transport that ignores deadlines hold Close
+	// indefinitely on the writer lock. If the in-flight write does not yield
+	// promptly, Close proceeds to close the underlying connection.
+	if !fw.tryLock(timeoutFromNow(100 * time.Millisecond)) {
+		return fmt.Errorf("disconnect frame skipped: writer busy")
+	}
 	defer fw.writeMu.Unlock()
 	fw.setDeadlineLocked(time.Now().Add(DisconnectFrameTimeout))
 	err = shared.WriteFrame(fw.w, frame)
 	fw.setDeadlineLocked(time.Time{})
 	return err
+}
+
+func timeoutFromNow(d time.Duration) time.Time {
+	return time.Now().Add(d)
+}
+
+func (fw *Writer) tryLock(deadline time.Time) bool {
+	for {
+		if fw.writeMu.TryLock() {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func (fw *Writer) setDeadlineLocked(t time.Time) {

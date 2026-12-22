@@ -64,12 +64,35 @@ func (d *redisSessionDirectory) NextNodeEpoch(ctx context.Context, nodeID string
 	return epoch, nil
 }
 
+// NextSessionEpoch reserves one persistent ownership epoch for sessionID.
+// Normal lease transitions allocate atomically inside the CAS script; this
+// explicit allocator is exposed for migration/tests and also never reuses a
+// value after lease deletion or expiry.
+func (d *redisSessionDirectory) NextSessionEpoch(ctx context.Context, sessionID string) (uint64, error) {
+	if sessionID == "" {
+		return 0, errors.New("session_epoch: session_id is required")
+	}
+	epoch, err := d.client.Incr(ctx, d.sessionEpochKey(sessionID)).Uint64()
+	if err != nil {
+		return 0, fmt.Errorf("session_epoch INCR for session %s: %w", sessionID, err)
+	}
+	return epoch, nil
+}
+
 func (d *redisSessionDirectory) sessionLeaseKey(sessionID string) string {
 	return d.opts.ClusterSessionLeasePrefix + sessionID
 }
 
 func (d *redisSessionDirectory) sessionSnapshotKey(sessionID string) string {
 	return d.opts.ClusterSessionSnapshotPrefix + sessionID
+}
+
+// sessionEpochKey is the persistent monotonic ownership epoch counter for one
+// session. It deliberately carries no TTL and sits outside both the lease and
+// snapshot scan prefixes: deleting or expiring a lease must never make a
+// previously issued fencing token reusable.
+func (d *redisSessionDirectory) sessionEpochKey(sessionID string) string {
+	return d.opts.ClusterPrefix + "session_epoch:" + sessionID
 }
 
 // userMemberKey is the per-session member key of the (namespace, user)
@@ -110,52 +133,108 @@ func (d *redisSessionDirectory) CompareAndSwapSessionLease(ctx context.Context, 
 		return false, nil
 	}
 
-	const compareMismatch = "cluster lease compare mismatch"
-	key := d.sessionLeaseKey(desired.SessionID)
-	err := d.client.Watch(ctx, func(tx *redis.Tx) error {
-		current, err := tx.Get(ctx, key).Result()
-		if err != nil && !errors.Is(err, redis.Nil) {
-			return err
+	expectedJSON := ""
+	if expected != nil {
+		payload, err := json.Marshal(expected)
+		if err != nil {
+			return false, err
 		}
-
-		var currentLease *cluster.ClusterSessionLease
-		if !errors.Is(err, redis.Nil) {
-			currentLease = &cluster.ClusterSessionLease{}
-			if unmarshalErr := json.Unmarshal([]byte(current), currentLease); unmarshalErr != nil {
-				return unmarshalErr
-			}
-		}
-
-		if !clusterSessionLeaseEqual(currentLease, expected) {
-			return errors.New(compareMismatch)
-		}
-
-		payload, marshalErr := json.Marshal(desired)
-		if marshalErr != nil {
-			return marshalErr
-		}
-
-		_, err = tx.TxPipelined(ctx, func(pipe redis.Pipeliner) error {
-			pipe.Set(ctx, key, payload, ttl)
-			return nil
-		})
-		return err
-	}, key)
-	if err == nil {
-		return true, d.syncUserIndex(ctx, expected, desired, ttl)
+		expectedJSON = string(payload)
 	}
-	if err.Error() == compareMismatch || errors.Is(err, redis.TxFailedErr) {
+	desiredJSON, err := json.Marshal(desired)
+	if err != nil {
+		return false, err
+	}
+
+	raw, err := compareAndSwapSessionLeaseScript.Run(ctx, d.client,
+		[]string{d.sessionLeaseKey(desired.SessionID), d.sessionEpochKey(desired.SessionID)},
+		expectedJSON, string(desiredJSON), ttlMilliseconds(ttl)).Result()
+	if err != nil {
+		return false, err
+	}
+	values, ok := raw.([]interface{})
+	if !ok || len(values) != 2 {
+		return false, fmt.Errorf("unexpected session lease CAS result %T %v", raw, raw)
+	}
+	okValue, ok := values[0].(int64)
+	if !ok || okValue != 1 {
 		return false, nil
 	}
-	return false, err
+	if epoch, ok := values[1].(int64); ok && epoch > 0 {
+		desired.LeaseVersion = uint64(epoch)
+	}
+	return true, d.syncUserIndex(ctx, expected, desired, ttl)
 }
 
-// compareAndSwapSessionStateScript performs the session lease CAS and the
-// snapshot write in one atomic step (PR-KA-D10 §1.2), eliminating the
-// blind-write window between a won lease CAS and the snapshot PUT that used
-// to follow it.
+// compareAndSwapSessionLeaseScript performs the session lease CAS and the
+// monotonic epoch allocation in one atomic step. The counter is persistent
+// and carries no TTL; rollback, expiry, deletion and recreation therefore all
+// receive a strictly larger fencing epoch.
 //
-// KEYS[1] = session lease key, KEYS[2] = session snapshot key.
+// KEYS[1] = session lease key, KEYS[2] = persistent session epoch counter.
+// ARGV[1] = expected lease JSON (empty requires the lease key to be absent),
+// ARGV[2] = desired lease JSON, ARGV[3] = lease TTL in milliseconds.
+// Returns {1, allocated_epoch} on success, {0, 0} on compare mismatch.
+//
+// Compatibility: the lease and epoch keys do not share a hash tag. The
+// production target is standalone Redis; Redis Cluster rejects this script
+// with CROSSSLOT, which fails the CAS closed. Cluster support requires a
+// versioned hash-tagged key migration, not a split check/write.
+var compareAndSwapSessionLeaseScript = redis.NewScript(`
+local current = redis.call('GET', KEYS[1])
+local cur = nil
+local exp = nil
+if ARGV[1] == '' then
+  if current then return {0, 0} end
+else
+  if not current then return {0, 0} end
+  cur = cjson.decode(current)
+  exp = cjson.decode(ARGV[1])
+  if cur['session_id'] ~= exp['session_id']
+     or cur['node_id'] ~= exp['node_id']
+     or cur['incarnation_id'] ~= exp['incarnation_id']
+     or cur['lease_version'] ~= exp['lease_version'] then
+    return {0, 0}
+  end
+end
+
+local desired = cjson.decode(ARGV[2])
+local same_fence_refresh = false
+if exp then
+  local exp_version = tonumber(exp['lease_version']) or 0
+  local desired_version = tonumber(desired['lease_version']) or 0
+  if exp['node_id'] == desired['node_id']
+     and exp['incarnation_id'] == desired['incarnation_id']
+     and desired_version == exp_version then
+    same_fence_refresh = true
+  end
+end
+
+local allocated = 0
+if not same_fence_refresh then
+  local floor = tonumber(desired['lease_version']) or 0
+  if floor < 1 then floor = 1 end
+  if cur then
+    local current_version = tonumber(cur['lease_version']) or 0
+    if current_version + 1 > floor then floor = current_version + 1 end
+  end
+  allocated = tonumber(redis.call('INCR', KEYS[2]))
+  if allocated < floor then
+    allocated = floor
+    redis.call('SET', KEYS[2], allocated)
+  end
+  desired['lease_version'] = allocated
+end
+
+redis.call('SET', KEYS[1], cjson.encode(desired), 'PX', ARGV[3])
+return {1, allocated}
+`)
+
+// compareAndSwapSessionStateScript performs the session lease CAS, persistent
+// epoch allocation and snapshot write in one atomic step (PR-KA-D10 §1.2).
+//
+// KEYS[1] = session lease key, KEYS[2] = session snapshot key, KEYS[3] =
+// persistent session epoch counter.
 // ARGV[1] = expected lease JSON (empty requires the lease key to be absent),
 // ARGV[2] = desired lease JSON, ARGV[3] = snapshot JSON (empty skips the
 // snapshot write), ARGV[4]/ARGV[5] = lease/snapshot TTL in milliseconds.
@@ -165,31 +244,65 @@ func (d *redisSessionDirectory) CompareAndSwapSessionLease(ctx context.Context, 
 // clusterSessionLeaseEqual); it is NOT a full-blob comparison, so a
 // concurrent same-fence refresh that only moved LastActivityAt/TTL still
 // matches. Serialization is pinned: the lease value written here is the same
-// json.Marshal(ClusterSessionLease) blob the WATCH-based
-// CompareAndSwapSessionLease writes, and the snapshot value is the same
+// json.Marshal(ClusterSessionLease) shape the lease-only Lua CAS stores, and
+// the snapshot value is the same
 // json.Marshal(ClusterSessionSnapshot) blob PutSessionSnapshot writes — key
 // names, value shapes and every reader are unchanged. lease_version compares
 // as a Lua number, which is exact far beyond any realistic version.
+// As with the lease-only CAS, these keys are intentionally un-tagged for the
+// standalone Redis target; a Redis Cluster deployment fails closed on
+// CROSSSLOT until the versioned key migration is performed.
 var compareAndSwapSessionStateScript = redis.NewScript(`
 local current = redis.call('GET', KEYS[1])
+local cur = nil
+local exp = nil
 if ARGV[1] == '' then
-  if current then return 0 end
+  if current then return {0, 0} end
 else
-  if not current then return 0 end
-  local cur = cjson.decode(current)
-  local exp = cjson.decode(ARGV[1])
+  if not current then return {0, 0} end
+  cur = cjson.decode(current)
+  exp = cjson.decode(ARGV[1])
   if cur['session_id'] ~= exp['session_id']
      or cur['node_id'] ~= exp['node_id']
      or cur['incarnation_id'] ~= exp['incarnation_id']
      or cur['lease_version'] ~= exp['lease_version'] then
-    return 0
+    return {0, 0}
   end
 end
-redis.call('SET', KEYS[1], ARGV[2], 'PX', ARGV[4])
+
+local desired = cjson.decode(ARGV[2])
+local same_fence_refresh = false
+if exp then
+  local exp_version = tonumber(exp['lease_version']) or 0
+  local desired_version = tonumber(desired['lease_version']) or 0
+  if exp['node_id'] == desired['node_id']
+     and exp['incarnation_id'] == desired['incarnation_id']
+     and desired_version == exp_version then
+    same_fence_refresh = true
+  end
+end
+
+local allocated = 0
+if not same_fence_refresh then
+  local floor = tonumber(desired['lease_version']) or 0
+  if floor < 1 then floor = 1 end
+  if cur then
+    local current_version = tonumber(cur['lease_version']) or 0
+    if current_version + 1 > floor then floor = current_version + 1 end
+  end
+  allocated = tonumber(redis.call('INCR', KEYS[3]))
+  if allocated < floor then
+    allocated = floor
+    redis.call('SET', KEYS[3], allocated)
+  end
+  desired['lease_version'] = allocated
+end
+
+redis.call('SET', KEYS[1], cjson.encode(desired), 'PX', ARGV[4])
 if ARGV[3] ~= '' then
   redis.call('SET', KEYS[2], ARGV[3], 'PX', ARGV[5])
 end
-return 1
+return {1, allocated}
 `)
 
 // CompareAndSwapSessionState atomically CASes the session lease and writes
@@ -226,14 +339,22 @@ func (d *redisSessionDirectory) CompareAndSwapSessionState(ctx context.Context, 
 	}
 
 	result, err := compareAndSwapSessionStateScript.Run(ctx, d.client,
-		[]string{d.sessionLeaseKey(desired.SessionID), d.sessionSnapshotKey(desired.SessionID)},
+		[]string{d.sessionLeaseKey(desired.SessionID), d.sessionSnapshotKey(desired.SessionID), d.sessionEpochKey(desired.SessionID)},
 		expectedJSON, string(desiredJSON), snapshotJSON,
-		ttlMilliseconds(leaseTTL), ttlMilliseconds(snapshotTTL)).Int()
+		ttlMilliseconds(leaseTTL), ttlMilliseconds(snapshotTTL)).Result()
 	if err != nil {
 		return false, err
 	}
-	if result != 1 {
+	values, ok := result.([]interface{})
+	if !ok || len(values) != 2 {
+		return false, fmt.Errorf("unexpected session state CAS result %T %v", result, result)
+	}
+	okValue, ok := values[0].(int64)
+	if !ok || okValue != 1 {
 		return false, nil
+	}
+	if epoch, ok := values[1].(int64); ok && epoch > 0 {
+		desired.LeaseVersion = uint64(epoch)
 	}
 	return true, d.syncUserIndex(ctx, expected, desired, leaseTTL)
 }
@@ -565,3 +686,4 @@ var _ cluster.SessionLeaseOwnerDeleter = (*redisSessionDirectory)(nil)
 var _ cluster.ClusterSessionLeaseLister = (*redisSessionDirectory)(nil)
 var _ cluster.ClusterNodeLeaseLister = (*redisSessionDirectory)(nil)
 var _ cluster.NodeEpochAllocator = (*redisSessionDirectory)(nil)
+var _ cluster.SessionLeaseVersionAllocator = (*redisSessionDirectory)(nil)

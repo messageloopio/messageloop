@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lynxland/x/log"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/messageloopio/messageloop/internal/session"
 	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
 )
 
@@ -139,6 +141,10 @@ func (n *Node) dispatchSessionCommand(ctx context.Context, sessionID string, cmd
 	cmd.TargetNodeID = lease.NodeID
 	cmd.TargetIncarnationID = lease.IncarnationID
 	cmd.SessionID = sessionID
+	cmd.LeaseVersion = lease.LeaseVersion
+	if cmd.LeaseVersion == 0 {
+		cmd.LeaseVersion = 1
+	}
 
 	if !n.ClusterEnabled() || (lease.NodeID == n.ClusterNodeID() && lease.IncarnationID == n.ClusterIncarnationID()) {
 		return n.handleClusterCommand(ctx, cmd)
@@ -178,6 +184,54 @@ func (n *Node) handleClusterCommand(ctx context.Context, cmd *ClusterCommand) (*
 		Metadata:      map[string]string{},
 	}
 
+	if n.ClusterEnabled() &&
+		(cmd.TargetNodeID != "" || cmd.TargetIncarnationID != "") &&
+		(cmd.TargetNodeID != n.ClusterNodeID() || cmd.TargetIncarnationID != n.ClusterIncarnationID()) {
+		result.Status = ClusterCommandStatusFailed
+		result.ErrorCode = "TARGET_INCARNATION_MISMATCH"
+		result.ErrorMessage = "cluster command target incarnation does not match this node"
+		return result, nil
+	}
+
+	if n.ClusterEnabled() && n.cluster.Backend() != "noop" &&
+		cmd.SessionID != "" && cmd.LeaseVersion == 0 {
+		result.Status = ClusterCommandStatusFailed
+		result.ErrorCode = "LEASE_VERSION_REQUIRED"
+		result.ErrorMessage = "authoritative cluster session commands require a lease version"
+		return result, nil
+	}
+
+	if cmd.Type != ClusterCommandTakeover &&
+		cmd.Type != ClusterCommandReactivateLease &&
+		cmd.SessionID != "" && cmd.LeaseVersion > 0 {
+		if client := n.hub.LookupSession(cmd.SessionID); client != nil {
+			if current := localLeaseVersion(client); current != cmd.LeaseVersion {
+				result.Status = ClusterCommandStatusFailed
+				result.ErrorCode = "LEASE_VERSION_MISMATCH"
+				result.ErrorMessage = "cluster command lease version mismatch"
+				return result, nil
+			}
+		}
+		if n.ClusterEnabled() && n.cluster.Backend() != "noop" {
+			lease, err := n.clusterSessionDirectory().GetSessionLease(ctx, cmd.SessionID)
+			if err != nil {
+				result.Status = ClusterCommandStatusFailed
+				result.ErrorCode = "CLUSTER_LEASE_LOOKUP_FAILED"
+				result.ErrorMessage = err.Error()
+				return result, nil
+			}
+			if lease == nil ||
+				lease.NodeID != n.ClusterNodeID() ||
+				lease.IncarnationID != n.ClusterIncarnationID() ||
+				lease.LeaseVersion != cmd.LeaseVersion {
+				result.Status = ClusterCommandStatusFailed
+				result.ErrorCode = "LEASE_VERSION_MISMATCH"
+				result.ErrorMessage = "cluster command lease ownership mismatch"
+				return result, nil
+			}
+		}
+	}
+
 	switch cmd.Type {
 	case ClusterCommandPublish:
 		return n.handleClusterPublishCommand(ctx, cmd, result), nil
@@ -191,6 +245,8 @@ func (n *Node) handleClusterCommand(ctx context.Context, cmd *ClusterCommand) (*
 		return n.handleClusterSurveyCommand(ctx, cmd, result), nil
 	case ClusterCommandTakeover:
 		return n.handleClusterTakeoverCommand(ctx, cmd, result), nil
+	case ClusterCommandReactivateLease:
+		return n.handleClusterReactivateLeaseCommand(ctx, cmd, result), nil
 	default:
 		result.Status = ClusterCommandStatusFailed
 		result.ErrorCode = "UNSUPPORTED_CLUSTER_COMMAND"
@@ -299,23 +355,110 @@ func (n *Node) handleClusterTakeoverCommand(ctx context.Context, cmd *ClusterCom
 		return result
 	}
 
-	currentLeaseVersion := client.SnapshotIdentity().LeaseVersion
-	if currentLeaseVersion == 0 {
-		currentLeaseVersion = 1
-	}
-	if cmd.LeaseVersion > 0 && currentLeaseVersion != cmd.LeaseVersion {
-		result.Status = ClusterCommandStatusFailed
-		result.ErrorCode = "LEASE_VERSION_MISMATCH"
-		result.ErrorMessage = "cluster takeover lease version mismatch"
-		return result
+	if cmd.LeaseVersion > 0 {
+		if n.ClusterEnabled() && n.cluster.Backend() != "noop" {
+			// Authoritative check against the Directory: fence only when a
+			// strictly newer epoch belongs to another node incarnation. A
+			// delayed command for an old epoch must not match after a
+			// rollback/reactivation on this same incarnation, while a move to
+			// any other incarnation must still fence this stale owner.
+			lease, err := n.clusterSessionDirectory().GetSessionLease(ctx, cmd.SessionID)
+			if err != nil {
+				result.Status = ClusterCommandStatusFailed
+				result.ErrorCode = "CLUSTER_LEASE_LOOKUP_FAILED"
+				result.ErrorMessage = err.Error()
+				return result
+			}
+			confirmed := lease != nil &&
+				lease.LeaseVersion > cmd.LeaseVersion &&
+				(lease.NodeID != n.ClusterNodeID() ||
+					lease.IncarnationID != n.ClusterIncarnationID())
+			if !confirmed {
+				result.Status = ClusterCommandStatusFailed
+				result.ErrorCode = "LEASE_VERSION_MISMATCH"
+				result.ErrorMessage = "cluster takeover lease version mismatch"
+				return result
+			}
+		} else if localLeaseVersion(client) != cmd.LeaseVersion {
+			result.Status = ClusterCommandStatusFailed
+			result.ErrorCode = "LEASE_VERSION_MISMATCH"
+			result.ErrorMessage = "cluster takeover lease version mismatch"
+			return result
+		}
 	}
 
-	if err := client.Fence(DisconnectStale); err != nil {
+	if err := client.FenceForTakeover(DisconnectStale); err != nil {
+		// FenceForTakeover closes the session before attempting cleanup, so a
+		// cleanup/transport error must not turn a completed ownership fence
+		// into an explicit rollback signal to the new owner.
+		if client.State() != session.SessionClosed {
+			result.Status = ClusterCommandStatusFailed
+			result.ErrorCode = "SESSION_TAKEOVER_FAILED"
+			result.ErrorMessage = err.Error()
+			return result
+		}
+		log.WarnContext(ctx, "session takeover fenced with cleanup errors",
+			"session", cmd.SessionID, "error", err)
+	}
+	return result
+}
+
+func (n *Node) handleClusterReactivateLeaseCommand(ctx context.Context, cmd *ClusterCommand, result *ClusterCommandResult) *ClusterCommandResult {
+	client := n.hub.LookupSession(cmd.SessionID)
+	if client == nil {
+		return clusterCommandSessionNotFound(result)
+	}
+	if client.State() == session.SessionClosed || client.State() == session.SessionDetached {
 		result.Status = ClusterCommandStatusFailed
-		result.ErrorCode = "SESSION_TAKEOVER_FAILED"
+		result.ErrorCode = "SESSION_NOT_ATTACHED"
+		result.ErrorMessage = "session is not attached"
+		return result
+	}
+	current := localLeaseVersion(client)
+	if cmd.LeaseVersion == 0 || cmd.LeaseVersion < current {
+		result.Status = ClusterCommandStatusFailed
+		result.ErrorCode = "LEASE_VERSION_MISMATCH"
+		result.ErrorMessage = "invalid session lease reactivation version"
+		return result
+	}
+	if n.ClusterEnabled() && n.cluster.Backend() != "noop" {
+		lease, err := n.clusterSessionDirectory().GetSessionLease(ctx, cmd.SessionID)
+		if err != nil {
+			result.Status = ClusterCommandStatusFailed
+			result.ErrorCode = "CLUSTER_LEASE_LOOKUP_FAILED"
+			result.ErrorMessage = err.Error()
+			return result
+		}
+		if lease == nil ||
+			lease.NodeID != n.ClusterNodeID() ||
+			lease.IncarnationID != n.ClusterIncarnationID() ||
+			lease.LeaseVersion != cmd.LeaseVersion {
+			result.Status = ClusterCommandStatusFailed
+			result.ErrorCode = "LEASE_VERSION_MISMATCH"
+			result.ErrorMessage = "cluster lease reactivation version mismatch"
+			return result
+		}
+	}
+	if cmd.LeaseVersion == current {
+		return result
+	}
+	if err := client.ReactivateLease(cmd.LeaseVersion); err != nil {
+		result.Status = ClusterCommandStatusFailed
+		result.ErrorCode = "SESSION_REACTIVATE_FAILED"
 		result.ErrorMessage = err.Error()
 	}
 	return result
+}
+
+func localLeaseVersion(client *Client) uint64 {
+	if client == nil {
+		return 0
+	}
+	version := client.SnapshotIdentity().LeaseVersion
+	if version == 0 {
+		return 1
+	}
+	return version
 }
 
 func (n *Node) handleClusterSurveyCommand(ctx context.Context, cmd *ClusterCommand, result *ClusterCommandResult) *ClusterCommandResult {

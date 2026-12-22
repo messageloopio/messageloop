@@ -449,6 +449,18 @@ func (b *memoryBroker) PublishTransient(ch string, pub *Publication) error {
 	return nil
 }
 
+// PublishFenced fails closed. The memory broker is single-process and has no
+// authoritative distributed ownership epoch; silently accepting a fenced
+// publish here would let a miswired cluster bypass takeover isolation.
+func (b *memoryBroker) PublishFenced(_ context.Context, ch string, pub *Publication, _ PublishFence) (uint64, error) {
+	return 0, ErrFencedPublishUnsupported
+}
+
+// PublishTransientFenced fails closed for the same reason as PublishFenced.
+func (b *memoryBroker) PublishTransientFenced(_ context.Context, ch string, pub *Publication, _ PublishFence) error {
+	return ErrFencedPublishUnsupported
+}
+
 // History returns a page of publications stored for ch with offset >=
 // sinceOffset, plus gap metadata (§5 of the A2 spec): sinceOffset 0 reads
 // from the head (no gap); a positive sinceOffset with no retained entries is

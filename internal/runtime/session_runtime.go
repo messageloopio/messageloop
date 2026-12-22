@@ -60,6 +60,14 @@ func (r nodeRuntime) PublishTransient(ch string, pub *stream.Publication) error 
 	return r.n.PublishTransient(ch, pub)
 }
 
+func (r nodeRuntime) PublishForSession(ctx context.Context, sessionID string, leaseVersion uint64, ch string, pub *stream.Publication) (uint64, error) {
+	return r.n.publishForSession(ctx, sessionID, leaseVersion, ch, pub)
+}
+
+func (r nodeRuntime) PublishTransientForSession(ctx context.Context, sessionID string, leaseVersion uint64, ch string, pub *stream.Publication) error {
+	return r.n.publishTransientForSession(ctx, sessionID, leaseVersion, ch, pub)
+}
+
 func (r nodeRuntime) ChannelPolicy(ch string) channel.ChannelPolicy {
 	return r.n.ChannelPolicy(ch)
 }

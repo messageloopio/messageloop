@@ -160,6 +160,10 @@ const (
 	ClusterCommandPublish ClusterCommandType = "publish"
 	// ClusterCommandTakeover transfers session ownership to another node incarnation.
 	ClusterCommandTakeover ClusterCommandType = "takeover"
+	// ClusterCommandReactivateLease explicitly re-activates the original owner
+	// after a failed takeover rolled the lease back with a new, monotonically
+	// larger epoch. It is never inferred from a directory read.
+	ClusterCommandReactivateLease ClusterCommandType = "reactivate_lease"
 	// ClusterCommandSurvey runs a cluster-scoped survey.
 	ClusterCommandSurvey ClusterCommandType = "survey"
 )

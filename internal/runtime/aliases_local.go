@@ -195,6 +195,7 @@ const (
 	ClusterCommandUnsubscribe     = cluster.ClusterCommandUnsubscribe
 	ClusterCommandPublish         = cluster.ClusterCommandPublish
 	ClusterCommandTakeover        = cluster.ClusterCommandTakeover
+	ClusterCommandReactivateLease = cluster.ClusterCommandReactivateLease
 	ClusterCommandSurvey          = cluster.ClusterCommandSurvey
 	ClusterCommandMetaExcludeSelf = cluster.ClusterCommandMetaExcludeSelf
 )
@@ -210,6 +211,7 @@ const (
 var (
 	ErrClusterCommandUnsupported = cluster.ErrClusterCommandUnsupported
 	ErrSessionFenced             = cluster.ErrSessionFenced
+	ErrSessionTakeoverUnknown    = cluster.ErrSessionTakeoverUnknown
 	FormatNodeEpoch              = cluster.FormatNodeEpoch
 	ParseNodeEpoch               = cluster.ParseNodeEpoch
 	NodeEpochNewer               = cluster.NodeEpochNewer

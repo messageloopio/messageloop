@@ -55,11 +55,20 @@ func (t *Transport) WriteMany(msgs ...[]byte) error {
 		return ErrTransportClosed
 	}
 	for _, msg := range msgs {
+		if t.closed.Load() {
+			return ErrTransportClosed
+		}
 		if t.writeTimeout > 0 {
 			_ = t.conn.SetWriteDeadline(time.Now().Add(t.writeTimeout))
 		}
 		if err := t.conn.WriteMessage(t.msgType, msg); err != nil {
+			if t.closed.Load() {
+				return ErrTransportClosed
+			}
 			return wrapPeerGone(err)
+		}
+		if t.closed.Load() {
+			return ErrTransportClosed
 		}
 	}
 	if t.writeTimeout > 0 {
@@ -94,6 +103,13 @@ func (t *Transport) Close(disconnect protocol.Disconnect) error {
 		return nil
 	}
 	defer func() { _ = t.conn.Close() }()
+
+	// Interrupt an in-flight WriteMessage before attempting the control frame.
+	// Without this, a peer that stopped reading can keep the data write
+	// blocked until its full budget while Close waits on the connection.
+	// gorilla's SetWriteDeadline only updates the deadline used by the next
+	// frame; the underlying socket deadline is what unblocks the current one.
+	_ = t.conn.UnderlyingConn().SetWriteDeadline(time.Now())
 
 	deadline := time.Now().Add(5 * time.Second)
 	return t.conn.WriteControl(

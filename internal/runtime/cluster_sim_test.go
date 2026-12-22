@@ -217,7 +217,7 @@ func TestSim_DeadNodeOnLeave(t *testing.T) {
 	}, time.Hour)
 	require.NoError(t, err)
 	require.True(t, ok, "CAS(nil) succeeds after OnLeave")
-	requireLease(t, w, "sess-1", "node-b", "inc-b", 1)
+	requireLease(t, w, "sess-1", "node-b", "inc-b", 2)
 }
 
 // TestSim_CasNilOnlyOneWins (§5.6): two nodes race CAS(nil) for the same

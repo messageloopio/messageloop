@@ -216,6 +216,7 @@ func (n *Node) syncClusterSessionState(ctx context.Context, client *Client) erro
 			}
 			return ErrSessionFenced
 		}
+		client.AdoptLeaseVersion(desired.LeaseVersion)
 		return nil
 	}
 
@@ -231,9 +232,9 @@ func (n *Node) syncClusterSessionState(ctx context.Context, client *Client) erro
 	// stale (a newer generation already synced). An equal version is the
 	// same-fence refresh: TTL / LastActivity / UserID are refreshed and the
 	// lease version stays unchanged. A local version strictly greater is the
-	// local-takeover persist path: handleConnect bumps the version on a
-	// same-node resume and this write records that bump without creating a
-	// new one (refresh never increments).
+	// local-takeover path: the directory CAS treats it as a new ownership epoch
+	// (still on this node/incarnation), allocates the next monotonic version,
+	// and AdoptLeaseVersion records the epoch actually granted.
 	if current.LeaseVersion > desired.LeaseVersion {
 		if n.metrics != nil {
 			n.metrics.BindRefreshFailTotal.Inc()
@@ -251,6 +252,7 @@ func (n *Node) syncClusterSessionState(ctx context.Context, client *Client) erro
 		}
 		return ErrSessionFenced
 	}
+	client.AdoptLeaseVersion(desired.LeaseVersion)
 	return nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lynxland/x/log"
 
 	"github.com/messageloopio/messageloop/pkg/topics"
@@ -117,25 +118,32 @@ func (n *Node) resumeRemoteSession(ctx context.Context, client *Client, sessionI
 		skipTakeover := lease.NodeID == n.ClusterNodeID() && NodeEpochNewer(n.ClusterIncarnationID(), lease.IncarnationID)
 		if !skipTakeover {
 			evictStart := time.Now()
-			takeoverErr := n.requestSessionTakeover(ctx, lease)
+			takeoverResult, takeoverErr := n.requestSessionTakeover(ctx, lease)
 			if n.metrics != nil {
 				n.metrics.EvictLag.Observe(time.Since(evictStart).Seconds())
 			}
-			if takeoverErr != nil {
+			if !takeoverCommandSucceeded(takeoverResult, takeoverErr) {
 				nodeLease, leaseErr := directory.GetNodeLease(ctx, lease.NodeID, lease.IncarnationID)
 				if leaseErr != nil {
-					// Still attempt the rollback before reporting the lease
-					// lookup failure.
-					n.rollbackSessionTakeover(ctx, directory, desired, lease)
+					// Only an explicit failure is safe to roll back; an
+					// unknown outcome may already have fenced the old owner.
+					if isExplicitTakeoverFailure(takeoverResult) {
+						n.rollbackSessionTakeover(ctx, directory, desired, lease)
+					}
 					return nil, false, leaseErr
 				}
 				if nodeLease != nil {
-					// The old node is still alive (the KD-K30 dead-node bypass
-					// does not apply): give the fencing back so the directory
-					// keeps recognizing the old owner instead of a takeover that
-					// never completed.
-					n.rollbackSessionTakeover(ctx, directory, desired, lease)
-					return nil, false, takeoverErr
+					if isExplicitTakeoverFailure(takeoverResult) {
+						n.rollbackSessionTakeover(ctx, directory, desired, lease)
+						return nil, false, fmt.Errorf("takeover command failed: %s", takeoverResult.ErrorMessage)
+					}
+					// Pending / UnknownFinalState / transport error while the
+					// old node is still alive: the takeover may have fenced
+					// it, so rolling back would risk false re-activation.
+					if takeoverErr != nil {
+						return nil, false, fmt.Errorf("%w: %v", ErrSessionTakeoverUnknown, takeoverErr)
+					}
+					return nil, false, ErrSessionTakeoverUnknown
 				}
 				// nodeLease == nil: the old node is dead (KD-K30). Keep the new
 				// CAS and continue the resume.
@@ -150,33 +158,54 @@ func (n *Node) resumeRemoteSession(ctx context.Context, client *Client, sessionI
 	for _, sub := range snapshot.Subscriptions {
 		subs = append(subs, sub.Channel)
 	}
-	var nextLease uint64
-	if lease.LeaseVersion > 0 {
-		nextLease = lease.LeaseVersion + 1
-	}
 	ns := snapshot.Namespace
 	if ns == "" {
 		ns = client.Namespace()
 	}
-	client.AdoptIdentity(sessionID, ns, snapshot.UserID, snapshot.ClientID, subs, nextLease)
+	client.AdoptIdentity(sessionID, ns, snapshot.UserID, snapshot.ClientID, subs, desired.LeaseVersion)
 
 	return snapshot, true, nil
 }
 
-// rollbackSessionTakeover returns the session lease to its pre-takeover owner
-// after a failed takeover: the fencing claimed by the CAS is CAS'd back to the
-// original record (claimed and original must not be swapped). A failed
-// rollback is logged and never treated as a successful resume — the caller
-// still returns the original takeover error.
+// rollbackSessionTakeover returns ownership to the original node after an
+// EXPLICIT takeover failure. Rollback is itself an ownership change, so it
+// allocates a new monotonic epoch and explicitly re-activates the old owner;
+// UNKNOWN/Pending outcomes never call this function.
 func (n *Node) rollbackSessionTakeover(ctx context.Context, directory SessionDirectory, claimed, original *ClusterSessionLease) {
-	if _, err := directory.CompareAndSwapSessionLease(ctx, claimed, original, n.sessionLeaseTTL()); err != nil {
+	rollback := *original
+	if rollback.LeaseVersion <= claimed.LeaseVersion {
+		rollback.LeaseVersion = claimed.LeaseVersion + 1
+	}
+	rollback.ExpiresAt = time.Now().Add(n.sessionLeaseTTL())
+	ok, err := directory.CompareAndSwapSessionLease(ctx, claimed, &rollback, n.sessionLeaseTTL())
+	if err != nil {
 		log.ErrorContext(ctx, "failed to roll back session takeover lease", err, "session", claimed.SessionID)
+		return
+	}
+	if !ok {
+		log.WarnContext(ctx, "session takeover rollback CAS lost", "session", claimed.SessionID)
+		return
+	}
+	if rollback.NodeID == "" || rollback.IncarnationID == "" {
+		return
+	}
+	if _, err := n.clusterCommandBus().SendCommand(ctx, &ClusterCommand{
+		CommandID:           uuid.NewString(),
+		Type:                ClusterCommandReactivateLease,
+		TargetNodeID:        rollback.NodeID,
+		TargetIncarnationID: rollback.IncarnationID,
+		SessionID:           rollback.SessionID,
+		LeaseVersion:        rollback.LeaseVersion,
+	}); err != nil {
+		log.WarnContext(ctx, "failed to re-activate original session owner after rollback",
+			err, "session", rollback.SessionID, "node_id", rollback.NodeID,
+			"incarnation_id", rollback.IncarnationID, "lease_version", rollback.LeaseVersion)
 	}
 }
 
-func (n *Node) requestSessionTakeover(ctx context.Context, lease *ClusterSessionLease) error {
+func (n *Node) requestSessionTakeover(ctx context.Context, lease *ClusterSessionLease) (*ClusterCommandResult, error) {
 	result, err := n.clusterCommandBus().SendCommand(ctx, &ClusterCommand{
-		CommandID:           "",
+		CommandID:           uuid.NewString(),
 		Type:                ClusterCommandTakeover,
 		TargetNodeID:        lease.NodeID,
 		TargetIncarnationID: lease.IncarnationID,
@@ -187,13 +216,19 @@ func (n *Node) requestSessionTakeover(ctx context.Context, lease *ClusterSession
 			clusterCommandMetaNewIncarnationID: n.ClusterIncarnationID(),
 		},
 	})
-	if err != nil {
-		return err
+	return result, err
+}
+
+func takeoverCommandSucceeded(result *ClusterCommandResult, err error) bool {
+	if err != nil || result == nil {
+		return false
 	}
-	if result == nil || result.Status == ClusterCommandStatusSucceeded || result.ErrorCode == "SESSION_NOT_FOUND" {
-		return nil
-	}
-	return fmt.Errorf("takeover command failed: %s", result.ErrorMessage)
+	return result.Status == ClusterCommandStatusSucceeded ||
+		(result.Status == ClusterCommandStatusFailed && result.ErrorCode == "SESSION_NOT_FOUND")
+}
+
+func isExplicitTakeoverFailure(result *ClusterCommandResult) bool {
+	return result != nil && result.Status == ClusterCommandStatusFailed
 }
 
 // clusterRestoreFailure records one snapshot channel whose restore failed

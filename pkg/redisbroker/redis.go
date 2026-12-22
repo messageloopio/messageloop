@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/lynxland/x/log"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/messageloopio/messageloop/internal/cluster"
 	"github.com/messageloopio/messageloop/internal/metrics"
 
 	"github.com/messageloopio/messageloop/internal/channel"
@@ -323,57 +325,162 @@ func (b *redisBroker) interested(ch string) bool {
 }
 
 // publishScript atomically assigns the per-channel dense seq, appends the
-// history stream entry, and PUBLISHes the live envelope (C4 + P0-2). A
-// two-step Go-side "INCR then XADD" is forbidden: a crash between the steps
-// would leave a "seq issued, no entry" phantom middle gap. Numbering
-// therefore happens inside the script together with the XADD, so either both
-// succeed or both fail. The TTL refresh of the seq counter and the stream
-// folds in here as an atomic side effect (previously two standalone
-// best-effort EXPIREs).
+// history stream entry, and PUBLISHes the live envelope (C4 + P0-2).
 //
-// The PUBLISH lives in the same script (P0-2): with the former Go-side
-// PUBLISH, two round trips separated XADD (which assigns the offset) from
-// PUBLISH, so concurrent publishers could put a higher offset on the wire
-// first and the consumer then dropped the late lower-offset publication as
-// a duplicate — silently, permanently (its history offset was already
-// below the delivery cursor). Redis executes scripts atomically, so inside
-// the script the PUBLISH order can never diverge from the offset order.
-// The live envelope is built here from the stream data by appending the
-// dense seq and the raw stream ID as JSON members: Lua numbers cannot hold
-// the packed 61-bit offset, so the consumer derives it from the ID via
-// parseStreamOffset. redis.pcall keeps the KD-K14 contract: a pub/sub
-// delivery failure must not fail the publish or roll back the stream entry.
+// Redis Lua scripts execute atomically, but a runtime error does NOT roll
+// back commands that already succeeded. The script therefore validates key
+// types BEFORE INCR and uses redis.pcall around XADD; if XADD still fails, it
+// restores the previous sequence counter (or deletes it when it did not
+// exist) before returning the error. Once XADD succeeds the history commit is
+// authoritative and TTL/PUBLISH failures are best-effort, matching the
+// broker contract that a successful Publish means the log accepted the
+// publication.
+//
 // KEYS: 1 = seq counter key, 2 = stream key.
-// ARGV: 1 = maxLen, 2 = stream data, 3 = TTL milliseconds (PEXPIRE), 4 = "1"
-// for approximate MAXLEN trimming, anything else for exact trimming,
-// 5 = pub/sub channel for the live envelope.
+// ARGV: 1 = maxLen, 2 = stream data, 3 = "1" for approximate MAXLEN trimming,
+// 4 = TTL milliseconds (PEXPIRE), 5 = pub/sub channel.
 // Returns {seq, streamID}.
 var publishScript = redis.NewScript(`
-local seq = redis.call('INCR', KEYS[1])
-local id
-if ARGV[4] == '1' then
-  id = redis.call('XADD', KEYS[2], 'MAXLEN', '~', ARGV[1], '*', 's', seq, 'data', ARGV[2])
-else
-  id = redis.call('XADD', KEYS[2], 'MAXLEN', ARGV[1], '*', 's', seq, 'data', ARGV[2])
+local seq_type = redis.call('TYPE', KEYS[1]).ok
+if seq_type ~= 'none' and seq_type ~= 'string' then
+  return redis.error_reply('WRONGTYPE sequence key must be a string')
 end
-redis.call('PEXPIRE', KEYS[1], ARGV[3])
-redis.call('PEXPIRE', KEYS[2], ARGV[3])
-local live = string.sub(ARGV[2], 1, string.len(ARGV[2]) - 1) .. ',"seq":' .. seq .. ',"sid":"' .. id .. '"}'
+local stream_type = redis.call('TYPE', KEYS[2]).ok
+if stream_type ~= 'none' and stream_type ~= 'stream' then
+  return redis.error_reply('WRONGTYPE stream key must be a stream')
+end
+local seq_existed = seq_type == 'string' and redis.call('EXISTS', KEYS[1]) == 1
+local previous_seq
+if seq_existed then
+  previous_seq = tonumber(redis.call('GET', KEYS[1]))
+end
+local seq = redis.call('INCR', KEYS[1])
+local add
+if ARGV[3] == '1' then
+  add = redis.pcall('XADD', KEYS[2], 'MAXLEN', '~', ARGV[1], '*', 's', seq, 'data', ARGV[2])
+else
+  add = redis.pcall('XADD', KEYS[2], 'MAXLEN', ARGV[1], '*', 's', seq, 'data', ARGV[2])
+end
+if type(add) == 'table' and add.err then
+  if seq_existed and previous_seq then
+    redis.call('SET', KEYS[1], previous_seq, 'KEEPTTL')
+  else
+    redis.call('DEL', KEYS[1])
+  end
+  return redis.error_reply(add.err)
+end
+redis.pcall('PEXPIRE', KEYS[1], ARGV[4])
+redis.pcall('PEXPIRE', KEYS[2], ARGV[4])
+local live = string.sub(ARGV[2], 1, string.len(ARGV[2]) - 1) .. ',"seq":' .. seq .. ',"sid":"' .. add .. '"}'
 redis.pcall('PUBLISH', ARGV[5], live)
-return {seq, id}
+return {seq, add}
+`)
+
+// fencedPublishScript validates the caller's Session ownership epoch and
+// commits the stream write in one Redis atomic execution. The first three
+// arguments are the lease identity; any mismatch, missing/expired lease, or
+// malformed lease returns before any seq/stream side effect.
+//
+// KEYS: 1 = session lease key, 2 = seq counter key, 3 = stream key.
+// ARGV: 1 = session_id, 2 = node_id, 3 = incarnation_id, 4 = lease_version,
+// 5 = maxLen, 6 = stream data, 7 = "1" for approximate trimming, 8 = TTL ms,
+// 9 = pub/sub channel.
+//
+// Compatibility: MessageLoop's Redis target is standalone Redis. These three
+// existing prefixes are not hash-tagged, so a Redis Cluster deployment rejects
+// the script with CROSSSLOT (fail-closed) until a versioned, hash-tagged key
+// migration is introduced. Do not weaken this by moving the lease check into
+// a separate round trip.
+var fencedPublishScript = redis.NewScript(`
+local lease = redis.call('GET', KEYS[1])
+if not lease then return redis.error_reply('ML_SESSION_FENCED') end
+local owner = cjson.decode(lease)
+if owner['session_id'] ~= ARGV[1]
+   or owner['node_id'] ~= ARGV[2]
+   or owner['incarnation_id'] ~= ARGV[3]
+   or tonumber(owner['lease_version']) ~= tonumber(ARGV[4]) then
+  return redis.error_reply('ML_SESSION_FENCED')
+end
+
+local seq_type = redis.call('TYPE', KEYS[2]).ok
+if seq_type ~= 'none' and seq_type ~= 'string' then
+  return redis.error_reply('WRONGTYPE sequence key must be a string')
+end
+local stream_type = redis.call('TYPE', KEYS[3]).ok
+if stream_type ~= 'none' and stream_type ~= 'stream' then
+  return redis.error_reply('WRONGTYPE stream key must be a stream')
+end
+local seq_existed = seq_type == 'string' and redis.call('EXISTS', KEYS[2]) == 1
+local previous_seq
+if seq_existed then
+  previous_seq = tonumber(redis.call('GET', KEYS[2]))
+end
+local seq = redis.call('INCR', KEYS[2])
+local add
+if ARGV[7] == '1' then
+  add = redis.pcall('XADD', KEYS[3], 'MAXLEN', '~', ARGV[5], '*', 's', seq, 'data', ARGV[6])
+else
+  add = redis.pcall('XADD', KEYS[3], 'MAXLEN', ARGV[5], '*', 's', seq, 'data', ARGV[6])
+end
+if type(add) == 'table' and add.err then
+  if seq_existed and previous_seq then
+    redis.call('SET', KEYS[2], previous_seq, 'KEEPTTL')
+  else
+    redis.call('DEL', KEYS[2])
+  end
+  return redis.error_reply(add.err)
+end
+redis.pcall('PEXPIRE', KEYS[2], ARGV[8])
+redis.pcall('PEXPIRE', KEYS[3], ARGV[8])
+local live = string.sub(ARGV[6], 1, string.len(ARGV[6]) - 1) .. ',"seq":' .. seq .. ',"sid":"' .. add .. '"}'
+redis.pcall('PUBLISH', ARGV[9], live)
+return {seq, add}
+`)
+
+// fencedTransientPublishScript is the single-key transient counterpart: it
+// validates the current session lease and issues PUBLISH inside the same
+// atomic script.
+//
+// KEYS: 1 = session lease key.
+// ARGV: 1..4 = session_id/node_id/incarnation_id/lease_version,
+// 5 = pub/sub channel, 6 = encoded message.
+var fencedTransientPublishScript = redis.NewScript(`
+local lease = redis.call('GET', KEYS[1])
+if not lease then return redis.error_reply('ML_SESSION_FENCED') end
+local owner = cjson.decode(lease)
+if owner['session_id'] ~= ARGV[1]
+   or owner['node_id'] ~= ARGV[2]
+   or owner['incarnation_id'] ~= ARGV[3]
+   or tonumber(owner['lease_version']) ~= tonumber(ARGV[4]) then
+  return redis.error_reply('ML_SESSION_FENCED')
+end
+return redis.call('PUBLISH', ARGV[5], ARGV[6])
 `)
 
 // Publish writes payload to the Redis Stream (for history) and broadcasts via
 // Pub/Sub (for real-time delivery). Returns the stream offset assigned.
 func (b *redisBroker) Publish(ch string, pub *stream.Publication) (uint64, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return b.publish(ctx, ch, pub, nil)
+}
+
+// PublishFenced implements stream.FencedBroker. The ownership check and the
+// stream/seq/live commit run in one Redis script, so an old owner cannot
+// pause after a read and still commit after a takeover.
+func (b *redisBroker) PublishFenced(ctx context.Context, ch string, pub *stream.Publication, fence stream.PublishFence) (uint64, error) {
+	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return b.publish(runCtx, ch, pub, &fence)
+}
+
+func (b *redisBroker) publish(ctx context.Context, ch string, pub *stream.Publication, fence *stream.PublishFence) (uint64, error) {
 	// Channels with explicit empty segments ("a.", ".a", "a..b") and the
 	// empty channel are rejected up front so malformed channels never reach
 	// Redis (B1).
 	if err := topics.ValidateTopic(ch); err != nil {
 		return 0, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 
 	msg := &redisMessage{
 		Type:        messageTypePublication,
@@ -408,9 +515,23 @@ func (b *redisBroker) Publish(ch string, pub *stream.Publication) (uint64, error
 	if b.opts.StreamApproximate {
 		approx = "1"
 	}
-	res, err := publishScript.Run(ctx, b.client, []string{seqKey, stream},
-		maxLen, streamData, ttl.Milliseconds(), approx, b.opts.PubSubPrefix+ch).Result()
+	var res interface{}
+	if fence != nil {
+		if fence.SessionID == "" || fence.NodeID == "" || fence.IncarnationID == "" || fence.LeaseVersion == 0 {
+			return 0, fmt.Errorf("%w: incomplete publish fence", cluster.ErrSessionFenced)
+		}
+		res, err = fencedPublishScript.Run(ctx, b.client,
+			[]string{b.opts.ClusterSessionLeasePrefix + fence.SessionID, seqKey, stream},
+			fence.SessionID, fence.NodeID, fence.IncarnationID, fence.LeaseVersion,
+			maxLen, streamData, approx, ttl.Milliseconds(), b.opts.PubSubPrefix+ch).Result()
+	} else {
+		res, err = publishScript.Run(ctx, b.client, []string{seqKey, stream},
+			maxLen, streamData, approx, ttl.Milliseconds(), b.opts.PubSubPrefix+ch).Result()
+	}
 	if err != nil {
+		if isFencedScriptError(err) {
+			return 0, fmt.Errorf("%w: session %s epoch %d", cluster.ErrSessionFenced, fence.SessionID, fence.LeaseVersion)
+		}
 		return 0, err
 	}
 	values, ok := res.([]interface{})
@@ -476,11 +597,24 @@ func (b *redisBroker) updateFirstRetained(ctx context.Context, ch string, fallba
 // Stream, so the publication never appears in History. The offset is always
 // 0: no stream entry means there is no history offset to report.
 func (b *redisBroker) PublishTransient(ch string, pub *stream.Publication) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return b.publishTransient(ctx, ch, pub, nil)
+}
+
+// PublishTransientFenced implements stream.FencedBroker. The lease check and
+// PUBLISH are one atomic script; an expired or mismatched epoch never
+// produces a live side effect.
+func (b *redisBroker) PublishTransientFenced(ctx context.Context, ch string, pub *stream.Publication, fence stream.PublishFence) error {
+	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return b.publishTransient(runCtx, ch, pub, &fence)
+}
+
+func (b *redisBroker) publishTransient(ctx context.Context, ch string, pub *stream.Publication, fence *stream.PublishFence) error {
 	if err := topics.ValidateTopic(ch); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 
 	msg := &redisMessage{
 		Type:        messageTypePublication,
@@ -497,7 +631,24 @@ func (b *redisBroker) PublishTransient(ch string, pub *stream.Publication) error
 	if err != nil {
 		return err
 	}
+	if fence != nil {
+		if fence.SessionID == "" || fence.NodeID == "" || fence.IncarnationID == "" || fence.LeaseVersion == 0 {
+			return fmt.Errorf("%w: incomplete transient publish fence", cluster.ErrSessionFenced)
+		}
+		err = fencedTransientPublishScript.Run(ctx, b.client,
+			[]string{b.opts.ClusterSessionLeasePrefix + fence.SessionID},
+			fence.SessionID, fence.NodeID, fence.IncarnationID, fence.LeaseVersion,
+			b.opts.PubSubPrefix+ch, pubSubData).Err()
+		if isFencedScriptError(err) {
+			return fmt.Errorf("%w: session %s epoch %d", cluster.ErrSessionFenced, fence.SessionID, fence.LeaseVersion)
+		}
+		return err
+	}
 	return b.client.Publish(ctx, b.opts.PubSubPrefix+ch, pubSubData).Err()
+}
+
+func isFencedScriptError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "ML_SESSION_FENCED")
 }
 
 // SetOccupancyHandler registers the live occupancy handler; it must be called

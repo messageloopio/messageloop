@@ -33,6 +33,8 @@ type fakeBidiStream struct {
 	sent           []*clientpb.OutboundMessage
 	blockSend      chan struct{}
 	blockClosed    bool
+	blockEntered   chan struct{}
+	blockEnterOnce sync.Once
 	// sendDelay is applied to every SendMsg after the block check. It models
 	// a slow transport so tests can control how long each delivery takes.
 	sendDelay time.Duration
@@ -74,6 +76,7 @@ func (s *fakeBidiStream) SendMsg(m any) error {
 	// Widen the critical section so overlapping sends are reliably detected.
 	time.Sleep(time.Microsecond)
 	if block != nil {
+		s.blockEnterOnce.Do(func() { close(s.blockEntered) })
 		<-block
 	}
 	if delay > 0 {
@@ -101,6 +104,7 @@ func (s *fakeBidiStream) setBlock() {
 	defer s.mu.Unlock()
 	if s.blockSend == nil {
 		s.blockSend = make(chan struct{})
+		s.blockEntered = make(chan struct{})
 	}
 }
 
@@ -230,6 +234,47 @@ func TestTransport_WriteManyTimesOutWhenWorkerBlocked(t *testing.T) {
 	stream.release()
 	require.NoError(t, transport.Close(protocol.Disconnect{Code: 3500, Reason: "test disconnect"}))
 	require.ErrorIs(t, transport.WriteMany([]byte("after close")), ErrTransportClosed)
+}
+
+func TestTransport_CloseUnblocksWriteManyWhileSendMsgBlocked(t *testing.T) {
+	stream := newFakeBidiStream()
+	stream.setBlock()
+	transport := newGRPCTransport(stream, "fake-addr", 10*time.Second)
+
+	writeDone := make(chan error, 1)
+	go func() { writeDone <- transport.WriteMany([]byte("blocked payload")) }()
+	select {
+	case <-stream.blockEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("SendMsg never blocked")
+	}
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- transport.Close(protocol.Disconnect{Code: 3502, Reason: "takeover"})
+	}()
+	select {
+	case err := <-closeDone:
+		require.ErrorContains(t, err, "write timeout",
+			"Close degrades to a bounded direct close when the disconnect frame cannot be delivered")
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close blocked indefinitely while SendMsg was stuck")
+	}
+
+	select {
+	case err := <-writeDone:
+		require.ErrorIs(t, err, ErrTransportClosed)
+	case <-time.After(2 * time.Second):
+		t.Fatal("WriteMany did not unblock when Close signaled the worker to exit")
+	}
+
+	stream.release()
+	select {
+	case <-transport.workerDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("gRPC transport worker leaked after the stream was released")
+	}
+	require.ErrorIs(t, transport.WriteMany([]byte("late")), ErrTransportClosed)
 }
 
 // TestTransport_SlowEnqueueGetsFreshAckBudget is the P1-B3 regression test

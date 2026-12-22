@@ -46,6 +46,7 @@ func NewClient(ctx context.Context, rt Runtime, t Transport, marshaler Marshaler
 		subscribedChannels: make(map[string]struct{}),
 		surveyLimiter:      rate.NewLimiter(rate.Limit(1), 1),
 	}
+	client.resetOperationContextLocked(ctx)
 
 	// Apply options
 	for _, opt := range opts {
@@ -220,12 +221,15 @@ func (c *Session) HandleMessage(ctx context.Context, in *clientpb.InboundMessage
 		log.DebugContext(ctx, "handling message", "message", jsonLog(in))
 	}
 
-	lifetime := s.contextSnapshot()
-	select {
-	case <-lifetime.Done():
-		return nil
-	default:
+	opCtx, finish, err := s.beginOperation(ctx)
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return nil
+		}
+		return err
 	}
+	defer finish()
+	ctx = opCtx
 
 	if err := s.handleMessage(ctx, in); err != nil {
 		var dis Disconnect
@@ -523,7 +527,7 @@ func (c *Session) handleConnect(ctx context.Context, in *clientpb.InboundMessage
 			if authNamespace != "" {
 				existing.namespace = authNamespace
 			}
-			existing.ctx = ctx
+			existing.ctx = operationParent(ctx)
 			if existing.clusterLeaseVersion == 0 {
 				existing.clusterLeaseVersion = 1
 			} else {
@@ -1039,6 +1043,9 @@ func (c *Session) handleRPC(ctx context.Context, in *clientpb.InboundMessage, rp
 	}
 
 	startTime := time.Now()
+	if cause := context.Cause(rpcCtx); isOperationFenced(cause) {
+		return cause
+	}
 	proxyResp, err := c.rt.ProxyRPC(rpcCtx, channel, method, proxyReq)
 	duration := time.Since(startTime)
 
@@ -1046,9 +1053,20 @@ func (c *Session) handleRPC(ctx context.Context, in *clientpb.InboundMessage, rp
 		c.rt.Metrics().RPCDuration.Observe(duration.Seconds())
 	}
 
+	cause := context.Cause(rpcCtx)
+	if errors.Is(err, proxy.ErrNotInvoked) && isOperationFenced(cause) {
+		return cause
+	}
+	if isOperationFenced(cause) {
+		if err != nil {
+			return fmt.Errorf("%w: %v (proxy error: %v)", ErrRPCResultUnknown, cause, err)
+		}
+		return fmt.Errorf("%w: %v", ErrRPCResultUnknown, cause)
+	}
+
 	if err != nil {
 		// Check for timeout error
-		if errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(cause, context.DeadlineExceeded) {
 			log.WarnContext(ctx, "RPC request timeout",
 				"channel", channel,
 				"method", method,
@@ -1090,8 +1108,8 @@ func (c *Session) handleRPC(ctx context.Context, in *clientpb.InboundMessage, rp
 		return c.Send(ctx, MakeOutboundMessage(in, func(out *clientpb.OutboundMessage) {
 			out.Envelope = &clientpb.OutboundMessage_Error{
 				Error: &sharedv2.Error{
-					Code:    "PROXY_ERROR",
-					Type:    "proxy_error",
+					Code: "PROXY_ERROR",
+					Type: "proxy_error",
 					// Fixed template (P1-16): the raw error — backend response
 					// body, stacks, endpoints — stays in the server log above.
 					Message: "the RPC backend failed to process the request",
@@ -1236,6 +1254,13 @@ func (c *Session) handlePublish(ctx context.Context, in *clientpb.InboundMessage
 
 	pol := c.rt.ChannelPolicy(channel)
 	forceTransient := publish.Transient || pol.TransientOnly || !pol.History
+	leaseVersion, _ := operationLeaseVersion(ctx)
+	if leaseVersion == 0 {
+		leaseVersion = c.SnapshotIdentity().LeaseVersion
+	}
+	if cause := context.Cause(ctx); isOperationFenced(cause) {
+		return cause
+	}
 	if forceTransient {
 		// Channel policy forces transient delivery (e.g. game tick
 		// channels): the publish must still succeed — no error, ack with
@@ -1244,10 +1269,10 @@ func (c *Session) handlePublish(ctx context.Context, in *clientpb.InboundMessage
 		if !publish.Transient && c.rt.Metrics() != nil {
 			c.rt.Metrics().ChannelPolicyTransientForced.Inc()
 		}
-		if err := c.rt.PublishTransient(channel, pub); err != nil {
+		if err := c.rt.PublishTransientForSession(ctx, sessionID, leaseVersion, channel, pub); err != nil {
 			return err
 		}
-		return c.Send(ctx, MakeOutboundMessage(in, func(out *clientpb.OutboundMessage) {
+		if err := c.Send(ctx, MakeOutboundMessage(in, func(out *clientpb.OutboundMessage) {
 			out.Envelope = &clientpb.OutboundMessage_PublishAck{
 				PublishAck: &clientpb.PublishAck{
 					Id: in.Id,
@@ -1256,21 +1281,27 @@ func (c *Session) handlePublish(ctx context.Context, in *clientpb.InboundMessage
 					Position: shared.PositionFrom(c.rt.StreamEpoch(), 0, false),
 				},
 			}
-		}))
+		})); err != nil {
+			return fmt.Errorf("%w (transient publish): %w", ErrPublishResultUnknown, err)
+		}
+		return nil
 	}
 
-	offset, err := c.rt.Publish(channel, pub)
+	offset, err := c.rt.PublishForSession(ctx, sessionID, leaseVersion, channel, pub)
 	if err != nil {
 		return err
 	}
-	return c.Send(ctx, MakeOutboundMessage(in, func(out *clientpb.OutboundMessage) {
+	if err := c.Send(ctx, MakeOutboundMessage(in, func(out *clientpb.OutboundMessage) {
 		out.Envelope = &clientpb.OutboundMessage_PublishAck{
 			PublishAck: &clientpb.PublishAck{
 				Id:       in.Id,
 				Position: shared.PositionFrom(c.rt.StreamEpoch(), offset, true),
 			},
 		}
-	}))
+	})); err != nil {
+		return fmt.Errorf("%w (offset %d): %w", ErrPublishResultUnknown, offset, err)
+	}
+	return nil
 }
 
 func (c *Session) handleSubscribe(ctx context.Context, in *clientpb.InboundMessage, sub *clientpb.Subscribe) error {
@@ -1512,7 +1543,7 @@ func (c *Session) throttledClusterRefresh() {
 // the Directory is not unbound and no presence leave is emitted — the session
 // now belongs to the new owner, and touching the directory would clobber it.
 func (c *Session) disconnectFenced() {
-	_ = c.Fence(DisconnectStale)
+	_ = c.FenceForTakeover(DisconnectStale)
 }
 
 func (c *Session) handleSubRefresh(ctx context.Context, in *clientpb.InboundMessage, refresh *clientpb.SubRefresh) error {
