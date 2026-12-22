@@ -99,6 +99,33 @@ Notes:
 - The Redis broker stores history in Redis Streams with a default TTL of `24h` and a default max length of `10000` entries.
 - `config-example.yaml` contains a fuller Redis-based server configuration.
 
+#### Redis Cluster
+
+Redis Cluster mode uses `redis.ClusterClient` with an explicit seed list:
+
+```yaml
+broker:
+  type: redis
+  redis:
+    cluster: true
+    addrs:
+      - 127.0.0.1:7000
+      - 127.0.0.1:7001
+      - 127.0.0.1:7002
+    db: 0
+    stream_approximate: true
+    history_ttl: 24h
+```
+
+Notes:
+
+- A non-empty `addrs` list implies cluster mode; `cluster: true` is only required when using one or more comma-separated seeds in `addr`.
+- Redis Cluster supports DB 0 only, so `db` must be 0.
+- Cluster mode uses the `ml2:{messageloop}:*` key/channel namespace. All MessageLoop keys intentionally share the `{messageloop}` hash tag so lease + sequence + stream checks and writes remain in one atomic Lua execution.
+- This is a single-slot compatibility mode: it preserves the standalone fencing semantics and supports Cluster failover/operations, but it does **not** shard MessageLoop channel data across slots. Horizontal slot scaling would require a separate ownership/data-plane protocol.
+- Standalone mode keeps the existing `ml2:*` layout; switching a deployment to Cluster mode does not migrate old data automatically.
+- `registry.redis` inherits the broker's Cluster mode and seeds unless it explicitly configures its own `addr`/`addrs`/`cluster`.
+
 ### Enable The Distributed Control Plane
 
 Redis broker and Redis control plane are related but not the same:
@@ -138,7 +165,7 @@ MessageLoop reads a single YAML file passed through `--config`.
 | `server` | Server-side listeners and core runtime behavior | `http.addr`, `api.addr`, `api.tls.*`, `heartbeat.idle_timeout`, `rpc_timeout`, `limits.*`, `authorizer.rules`, `broadcast.*` |
 | `transport.websocket` | WebSocket listener configuration | `addr`, `path`, `check_origin`, `compression`, `write_timeout`, `tls.*` |
 | `transport.grpc` | Client gRPC streaming listener configuration | `addr`, `write_timeout`, `tls.*` |
-| `broker` | Messaging backend selection | `type`, `redis.*` |
+| `broker` | Messaging backend selection | `type`, `redis.addr` / `redis.addrs`, `redis.cluster`, `redis.db`, `redis.stream_approximate` |
 | `cluster` | Optional distributed control plane | `enabled`, `node_id`, `backend` |
 | `proxy` | Backend routing rules for RPC and hooks | `name`, `endpoint`, `timeout`, `http`, `grpc`, `routes` |
 

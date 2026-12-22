@@ -26,6 +26,11 @@ broker:
   type: redis
   redis:
     addr: "127.0.0.1:6379"
+    # For Redis Cluster, replace addr with a seed list (implies cluster mode):
+    # addrs:
+    #   - "127.0.0.1:7000"
+    #   - "127.0.0.1:7001"
+    #   - "127.0.0.1:7002"
     # Required with the ml2: Redis broker: stream trimming is approximate-only
     # (there is no exact trimming), so the config must say so explicitly.
     stream_approximate: true

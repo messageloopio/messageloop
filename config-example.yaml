@@ -126,8 +126,16 @@ broker:
   type: redis  # Use "memory" for a single-node in-process broker
   redis:
     addr: 127.0.0.1:6379
+    # Redis Cluster mode (set addrs; "addrs" alone implies cluster mode).
+    # All MessageLoop keys share the {messageloop} hash tag, so this is a
+    # single-slot compatibility mode rather than horizontal slot sharding.
+    # cluster: true
+    # addrs:
+    #   - 127.0.0.1:7000
+    #   - 127.0.0.1:7001
+    #   - 127.0.0.1:7002
     password: ""
-    db: 10
+    db: 10        # Must be 0 when Redis Cluster mode is enabled.
     # pool_size: 10
     # min_idle_conns: 5
     # max_retries: 3
@@ -144,8 +152,11 @@ broker:
 #   backend: redis                 # "redis" today. "consul" is planned but rejected by Validate
 #                                  # in this phase ("not supported in this phase").
 #   redis:                         # UNSET fields inherit broker.redis field-by-field (explicit
-#                                  # values win); the registry always uses an INDEPENDENT redis
+#                                  # values win; Cluster mode/seeds inherit as one connection
+#                                  # mode); the registry always uses an INDEPENDENT redis
 #                                  # connection pool, never the broker's.
+#     # cluster: false             # unset → broker.redis Cluster mode; true + no addrs reuses broker seeds
+#     # addrs: []                  # unset → broker.redis.addrs; non-empty implies Cluster mode
 #     # addr: 127.0.0.1:6379       # unset → broker.redis.addr's CONFIGURED value (required after inheritance)
 #     # password: ""               # unset → broker.redis.password's configured value
 #     # db: 0                      # unset → broker.redis.db's configured value (NOT broker's default 0→0;

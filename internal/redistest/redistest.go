@@ -14,6 +14,13 @@ import (
 // test failure rather than a skip ("1" in CI; any non-empty value counts).
 const RequiredEnv = "MESSAGELOOP_TEST_REDIS_REQUIRED"
 
+// ClusterAddrsEnv is the comma-separated seed list for Redis Cluster
+// integration tests. It is opt-in so a standalone-only local test setup
+// (including MESSAGELOOP_TEST_REDIS_REQUIRED=1 against port 6379) does not
+// fail merely because no local cluster is running. CI sets this variable and
+// starts a three-master cluster before running the suite.
+const ClusterAddrsEnv = "MESSAGELOOP_TEST_REDIS_CLUSTER_ADDRS"
+
 // SkipOrFatal decides the absent-Redis outcome for one test: skip with an
 // actionable hint locally, hard-fail when MESSAGELOOP_TEST_REDIS_REQUIRED is
 // set. scope names the suite for the failure message.

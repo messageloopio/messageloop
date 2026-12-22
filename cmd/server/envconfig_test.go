@@ -131,6 +131,37 @@ broker:
 		cfg.Transport.WebSocket.AllowedOrigins)
 }
 
+func TestBindConfigWithEnvRedisClusterAddrs(t *testing.T) {
+	t.Setenv("MESSAGELOOP_BROKER_REDIS_CLUSTER", "true")
+	t.Setenv("MESSAGELOOP_BROKER_REDIS_ADDRS", "127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002")
+
+	source := newTestConfigSource(t, `
+server:
+  namespace: from-file
+  api:
+    addr: "127.0.0.1:9091"
+    allow_insecure: true
+transport:
+  websocket:
+    addr: ":9080"
+    path: "/ws"
+  grpc:
+    addr: ":9090"
+broker:
+  type: redis
+  redis:
+    db: 0
+    stream_approximate: true
+`)
+	var cfg config.Config
+	require.NoError(t, source.Unmarshal(&cfg))
+	require.True(t, cfg.Broker.Redis.Cluster)
+	require.Equal(t,
+		[]string{"127.0.0.1:7000", "127.0.0.1:7001", "127.0.0.1:7002"},
+		cfg.Broker.Redis.Addrs)
+	require.NoError(t, cfg.Validate())
+}
+
 func TestBindConfigWithEnvAPIAuthTokens(t *testing.T) {
 	// The Server API token list overrides via the plural env key (design D28):
 	// comma-separated values decode into server.api.auth_tokens, and

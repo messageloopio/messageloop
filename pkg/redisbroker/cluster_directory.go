@@ -15,7 +15,7 @@ import (
 )
 
 type redisSessionDirectory struct {
-	client *redis.Client
+	client redis.UniversalClient
 	opts   *Options
 }
 
@@ -176,10 +176,10 @@ func (d *redisSessionDirectory) CompareAndSwapSessionLease(ctx context.Context, 
 // ARGV[2] = desired lease JSON, ARGV[3] = lease TTL in milliseconds.
 // Returns {1, allocated_epoch} on success, {0, 0} on compare mismatch.
 //
-// Compatibility: the lease and epoch keys do not share a hash tag. The
-// production target is standalone Redis; Redis Cluster rejects this script
-// with CROSSSLOT, which fails the CAS closed. Cluster support requires a
-// versioned hash-tagged key migration, not a split check/write.
+// Key layout: standalone keeps the existing un-tagged keys. Cluster mode
+// resolves both prefixes under the shared {messageloop} hash tag so the CAS
+// and epoch allocation stay atomic in one slot; never split this into a
+// separate check and write.
 var compareAndSwapSessionLeaseScript = redis.NewScript(`
 local current = redis.call('GET', KEYS[1])
 local cur = nil
@@ -249,9 +249,9 @@ return {1, allocated}
 // json.Marshal(ClusterSessionSnapshot) blob PutSessionSnapshot writes — key
 // names, value shapes and every reader are unchanged. lease_version compares
 // as a Lua number, which is exact far beyond any realistic version.
-// As with the lease-only CAS, these keys are intentionally un-tagged for the
-// standalone Redis target; a Redis Cluster deployment fails closed on
-// CROSSSLOT until the versioned key migration is performed.
+// As with the lease-only CAS, standalone keeps these keys un-tagged while
+// Cluster mode resolves all three through the shared {messageloop} hash tag,
+// preserving single-slot atomic execution.
 var compareAndSwapSessionStateScript = redis.NewScript(`
 local current = redis.call('GET', KEYS[1])
 local cur = nil

@@ -74,6 +74,8 @@ var envConfigKeys = []string{
 	"transport.kcp.tls.key_file",
 	// broker
 	"broker.type",
+	"broker.redis.cluster",
+	"broker.redis.addrs",
 	"broker.redis.addr",
 	"broker.redis.password",
 	"broker.redis.db",

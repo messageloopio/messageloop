@@ -50,7 +50,7 @@ MessageLoop 的产品判断成立：传输无关、通配订阅、恢复、sessi
 - 在 Go 里再造 actor 运行时。
 - 在本版本里继续支持 v0.2/v1.0 客户端、旧 YAML、旧 Redis 键布局、无签名命令、`cluster_emit` 双路径、Ack 内嵌 1000 条恢复。
 - 内置 JWT/JWKS、Admin HTTP、SSE、一次铺齐新语言 SDK。
-- **Redis Cluster / Redis 7 sharded PUB/SUB 作为 LiveBus 第一适配器的目标。** 第一适配器是 standalone Redis。Cluster 上的通配缩放另开里程碑。
+- **Redis Cluster 单 Slot 兼容模式之外的水平分片 / Redis 7 sharded PUB/SUB 缩放。** 第一适配器是 standalone Redis；当前 Cluster 模式用统一 hash tag 保持多 Key 原子 fencing，但不做跨 Slot 频道分片。
 
 ---
 
@@ -140,7 +140,7 @@ MessageLoop 的产品判断成立：传输无关、通配订阅、恢复、sessi
 
 ## Target Architecture
 
-部署拓扑不变：相同节点 + 数据面（memory 或 standalone Redis）+ 可选控制面（默认 Redis）。不拆微服务。不在第一天做 edge/core。
+部署拓扑不变：相同节点 + 数据面（memory 或 Redis；Redis 支持 standalone 与单 Slot Cluster 兼容模式）+ 可选控制面（默认 Redis）。不拆微服务。不在第一天做 edge/core。
 
 ```
                  Attachment (WS | gRPC | QUIC)
@@ -398,14 +398,14 @@ LiveBus
 
 只允许两种 Interest key：
 
-1. **精确频道**：standalone `SUBSCRIBE live:{ch}`。将来 Cluster 可用 `SSUBSCRIBE`。
+1. **精确频道**：`SUBSCRIBE live:{ch}`；Cluster 兼容模式使用带统一 hash tag 的经典 Pub/Sub，sharded `SSUBSCRIBE` 仍非第一适配器。
 2. **字面前缀 + 末尾单段 `*` 或末尾 `**`**：例如 `im.**`、`im.room.*`。standalone 订 `PSUBSCRIBE live:{literal_prefix}*`，节点上再用 `topics.Match` 丢掉过匹配（Redis `*` 跨点）。`im.**` 还必须额外精确订 `live:im`（`**` 含零段）。
 
 **拒绝**（`SetInterest` 返回错误，订阅软失败）：`*.room`、`im.*.tick`、中段 `*` 后还有字面、裸 `**`。客户端订这些 pattern：`SubscribeAck` 该频道 `PERMISSION_DENIED` 或 `BAD_REQUEST`（`pattern_not_routable`），不断连。
 
 裸 `**` 等于全网 `*`，KD-K13 禁止。需要「订一切」用 Admin Capability，不走客户端通配。
 
-第一适配器 **standalone Redis**。Redis Cluster + sharded PUB/SUB **没有** pattern subscribe，列为非目标。Cluster 上的通配要么拒绝，要么「收该前缀所在平面 + 本地过滤」——另开里程碑，不得声称「加节点后入站 ≈ 本节点兴趣」已在 Cluster 上成立。
+第一适配器是 **standalone Redis**；Cluster 兼容模式仍使用经典 Pub/Sub + 统一 hash tag（单 Slot），以保留 pattern subscribe 和多 Key 原子 fencing。Redis 7 sharded PUB/SUB 没有 pattern subscribe，且真正跨 Slot 的频道分片列为非目标——另开里程碑，不得声称「加节点后入站 ≈ 本节点兴趣」已在 Cluster 上成立。
 
 缓冲满：指标 `live_drop_total`；该节点对该频道标降级（gauge `live_degraded_channels`,D4 已落地）；**禁止静默丢而不计数**。满时优先丢 Occupancy 事件（可靠下一快照补；D4 已落地为 worker 队列满时非阻塞丢弃 + 计数 + Warn + 降级标记，频道下一次成功入队清除、重连整体清空），业务 Publication 满则对该节点 Interest 视为短暂失败（不否定 Append;publication 保持阻塞反压，go-redis 缓冲溢出由 seq 跳变检测计数，D3 已落地）。
 
@@ -695,7 +695,7 @@ A0–A4 可在仍叫 `*Client` 的代码上先改合同；B1 再改对象名。�
 | KD-K11 | 游标权威在服务端 Position；unset ≠ 从头 | 消灭两套权威 |
 | KD-K12 | History 报告 **可检测** gap；中洞第一版不承诺 | `ts<<20\|seq` 做不到诚实中洞 |
 | KD-K13 | LiveBus：精确 + 可编译前缀 pattern；拒绝其余；禁止裸 `**` | Redis 无法按兴趣订任意 pattern |
-| KD-K13b | LiveBus 第一适配器 = standalone Redis；Cluster/sharded 非目标 | SSUBSCRIBE 无 pattern |
+| KD-K13b | LiveBus 第一适配器 = standalone Redis；Cluster 仅单 Slot 兼容，sharded/跨 Slot 缩放非目标 | SSUBSCRIBE 无 pattern |
 | KD-K14 | memory ≡ Redis 在已列验收测试上 | 浅缝变深缝 |
 | KD-K15 | Admin = 同核 + Capability 闭集 | 消灭平行协议 |
 | KD-K16 | 回包即权威；恢复只走流 | 独立版本，无旧 Ack 批次 |

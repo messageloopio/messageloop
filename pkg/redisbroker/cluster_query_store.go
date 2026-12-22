@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -15,7 +16,7 @@ import (
 )
 
 type redisClusterQueryStore struct {
-	client        *redis.Client
+	client        redis.UniversalClient
 	opts          *Options
 	nodeID        string
 	incarnationID string
@@ -183,7 +184,36 @@ func (s *redisClusterQueryStore) DeleteNodeProjection(ctx context.Context, nodeI
 	return s.client.Del(ctx, key).Err()
 }
 
-func scanKeys(ctx context.Context, client *redis.Client, pattern string) ([]string, error) {
+func scanKeys(ctx context.Context, client redis.UniversalClient, pattern string) ([]string, error) {
+	if cluster, ok := client.(*redis.ClusterClient); ok {
+		var (
+			mu   sync.Mutex
+			keys []string
+		)
+		err := cluster.ForEachMaster(ctx, func(ctx context.Context, master *redis.Client) error {
+			found, scanErr := scanSingleNode(ctx, master, pattern)
+			if scanErr != nil {
+				return scanErr
+			}
+			mu.Lock()
+			keys = append(keys, found...)
+			mu.Unlock()
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		sort.Strings(keys)
+		return keys, nil
+	}
+	return scanSingleNode(ctx, client, pattern)
+}
+
+type scanNode interface {
+	Scan(ctx context.Context, cursor uint64, match string, count int64) *redis.ScanCmd
+}
+
+func scanSingleNode(ctx context.Context, client scanNode, pattern string) ([]string, error) {
 	keys := make([]string, 0)
 	var cursor uint64
 	for {

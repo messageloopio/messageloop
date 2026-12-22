@@ -500,19 +500,64 @@ type BrokerConfig struct {
 }
 
 type RedisConfig struct {
-	Addr              string `yaml:"addr" json:"addr" mapstructure:"addr"`
-	Password          string `yaml:"password" json:"password" mapstructure:"password"`
-	DB                int    `yaml:"db" json:"db" mapstructure:"db"`
-	PoolSize          int    `yaml:"pool_size" json:"pool_size" mapstructure:"pool_size"`
-	MinIdleConns      int    `yaml:"min_idle_conns" json:"min_idle_conns" mapstructure:"min_idle_conns"`
-	MaxRetries        int    `yaml:"max_retries" json:"max_retries" mapstructure:"max_retries"`
-	DialTimeout       string `yaml:"dial_timeout" json:"dial_timeout" mapstructure:"dial_timeout"`
-	ReadTimeout       string `yaml:"read_timeout" json:"read_timeout" mapstructure:"read_timeout"`
-	WriteTimeout      string `yaml:"write_timeout" json:"write_timeout" mapstructure:"write_timeout"`
-	StreamMaxLength   int64  `yaml:"stream_max_length" json:"stream_max_length" mapstructure:"stream_max_length"`
-	StreamApproximate bool   `yaml:"stream_approximate" json:"stream_approximate" mapstructure:"stream_approximate"`
-	HistoryTTL        string `yaml:"history_ttl" json:"history_ttl" mapstructure:"history_ttl"`
-	ConsumerGroup     string `yaml:"consumer_group" json:"consumer_group" mapstructure:"consumer_group"`
+	// Cluster enables Redis Cluster mode. Addrs also implies cluster mode;
+	// Addr remains the standalone address and may contain a comma-separated
+	// seed list only when Cluster is explicitly enabled.
+	Cluster           bool     `yaml:"cluster" json:"cluster" mapstructure:"cluster"`
+	Addrs             []string `yaml:"addrs" json:"addrs" mapstructure:"addrs"`
+	Addr              string   `yaml:"addr" json:"addr" mapstructure:"addr"`
+	Password          string   `yaml:"password" json:"password" mapstructure:"password"`
+	DB                int      `yaml:"db" json:"db" mapstructure:"db"`
+	PoolSize          int      `yaml:"pool_size" json:"pool_size" mapstructure:"pool_size"`
+	MinIdleConns      int      `yaml:"min_idle_conns" json:"min_idle_conns" mapstructure:"min_idle_conns"`
+	MaxRetries        int      `yaml:"max_retries" json:"max_retries" mapstructure:"max_retries"`
+	DialTimeout       string   `yaml:"dial_timeout" json:"dial_timeout" mapstructure:"dial_timeout"`
+	ReadTimeout       string   `yaml:"read_timeout" json:"read_timeout" mapstructure:"read_timeout"`
+	WriteTimeout      string   `yaml:"write_timeout" json:"write_timeout" mapstructure:"write_timeout"`
+	StreamMaxLength   int64    `yaml:"stream_max_length" json:"stream_max_length" mapstructure:"stream_max_length"`
+	StreamApproximate bool     `yaml:"stream_approximate" json:"stream_approximate" mapstructure:"stream_approximate"`
+	HistoryTTL        string   `yaml:"history_ttl" json:"history_ttl" mapstructure:"history_ttl"`
+	ConsumerGroup     string   `yaml:"consumer_group" json:"consumer_group" mapstructure:"consumer_group"`
+}
+
+// ClusterMode reports whether this Redis configuration targets Redis Cluster.
+// A non-empty Addrs list is sufficient: the field exists only for cluster
+// seed discovery. Explicit Cluster=true also supports a single seed in Addr.
+func (c RedisConfig) ClusterMode() bool {
+	return c.Cluster || len(c.Addrs) > 0
+}
+
+// EffectiveAddrs returns the normalized Redis seed addresses. Standalone mode
+// returns the single Addr unchanged; cluster mode accepts either Addrs or a
+// comma-separated Addr seed list.
+func (c RedisConfig) EffectiveAddrs() []string {
+	return normalizeRedisAddrs(c.Addrs, c.Addr, c.Cluster)
+}
+
+func normalizeRedisAddrs(configured []string, addr string, cluster bool) []string {
+	if len(configured) > 0 {
+		addrs := make([]string, 0, len(configured))
+		for _, candidate := range configured {
+			if trimmed := strings.TrimSpace(candidate); trimmed != "" {
+				addrs = append(addrs, trimmed)
+			}
+		}
+		return addrs
+	}
+	if addr == "" {
+		return nil
+	}
+	if !cluster {
+		return []string{addr}
+	}
+	parts := strings.Split(addr, ",")
+	addrs := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			addrs = append(addrs, trimmed)
+		}
+	}
+	return addrs
 }
 
 // DefaultRegistryKeyPrefix is the key/channel prefix used by the registry
@@ -534,20 +579,33 @@ type RegistryConfig struct {
 // RegistryRedisConfig is the registry.redis block. Unset connection fields
 // inherit the corresponding broker.redis values at Validate time (design
 // §4.4 rule 4: explicit values win, unset means inherit). The registry always
-// uses an independent *redis.Client, so its pool does not compete with the
+// uses an independent Redis client, so its pool does not compete with the
 // data-plane broker.
 type RegistryRedisConfig struct {
-	Addr         string `yaml:"addr" json:"addr" mapstructure:"addr"`
-	Password     string `yaml:"password" json:"password" mapstructure:"password"`
-	DB           int    `yaml:"db" json:"db" mapstructure:"db"`
-	PoolSize     int    `yaml:"pool_size" json:"pool_size" mapstructure:"pool_size"`
-	MinIdleConns int    `yaml:"min_idle_conns" json:"min_idle_conns" mapstructure:"min_idle_conns"`
-	DialTimeout  string `yaml:"dial_timeout" json:"dial_timeout" mapstructure:"dial_timeout"`    // duration string
-	ReadTimeout  string `yaml:"read_timeout" json:"read_timeout" mapstructure:"read_timeout"`    // duration string
-	WriteTimeout string `yaml:"write_timeout" json:"write_timeout" mapstructure:"write_timeout"` // duration string
+	Cluster      bool     `yaml:"cluster" json:"cluster" mapstructure:"cluster"`
+	Addrs        []string `yaml:"addrs" json:"addrs" mapstructure:"addrs"`
+	Addr         string   `yaml:"addr" json:"addr" mapstructure:"addr"`
+	Password     string   `yaml:"password" json:"password" mapstructure:"password"`
+	DB           int      `yaml:"db" json:"db" mapstructure:"db"`
+	PoolSize     int      `yaml:"pool_size" json:"pool_size" mapstructure:"pool_size"`
+	MinIdleConns int      `yaml:"min_idle_conns" json:"min_idle_conns" mapstructure:"min_idle_conns"`
+	DialTimeout  string   `yaml:"dial_timeout" json:"dial_timeout" mapstructure:"dial_timeout"`    // duration string
+	ReadTimeout  string   `yaml:"read_timeout" json:"read_timeout" mapstructure:"read_timeout"`    // duration string
+	WriteTimeout string   `yaml:"write_timeout" json:"write_timeout" mapstructure:"write_timeout"` // duration string
 	// KeyPrefix is the prefix for registry keys and event channels. Empty →
 	// DefaultRegistryKeyPrefix (filled in by Validate).
 	KeyPrefix string `yaml:"key_prefix" json:"key_prefix" mapstructure:"key_prefix"`
+}
+
+// ClusterMode reports whether the registry uses Redis Cluster. Addrs implies
+// cluster mode, matching broker.redis.
+func (c RegistryRedisConfig) ClusterMode() bool {
+	return c.Cluster || len(c.Addrs) > 0
+}
+
+// EffectiveAddrs returns normalized registry Redis seed addresses.
+func (c RegistryRedisConfig) EffectiveAddrs() []string {
+	return normalizeRedisAddrs(c.Addrs, c.Addr, c.Cluster)
 }
 
 // Validate checks the configuration for common errors and returns a descriptive error if any are found.
@@ -703,13 +761,25 @@ func (c *Config) Validate() error {
 	case "", "memory":
 		// ok
 	case "redis":
-		if c.Broker.Redis.Addr == "" {
+		redisCfg := &c.Broker.Redis
+		if redisCfg.ClusterMode() {
+			if redisCfg.Addr != "" && len(redisCfg.Addrs) > 0 {
+				return fmt.Errorf("broker.redis.addr and broker.redis.addrs cannot both be set when Redis Cluster mode is enabled")
+			}
+			if len(redisCfg.EffectiveAddrs()) == 0 {
+				return fmt.Errorf("broker.redis.addrs is required when broker.redis.cluster is enabled (or set broker.redis.addr to one seed)")
+			}
+			// Redis Cluster has no SELECT: only database 0 exists.
+			if redisCfg.DB != 0 {
+				return fmt.Errorf("broker.redis.db must be 0 in Redis Cluster mode")
+			}
+		} else if redisCfg.Addr == "" {
 			return fmt.Errorf("broker.redis.addr is required when broker.type is redis")
 		}
 		// consumer_group is declared but never consumed by the Redis broker;
 		// reject it instead of silently accepting a configuration that
 		// appears to do something.
-		if c.Broker.Redis.ConsumerGroup != "" {
+		if redisCfg.ConsumerGroup != "" {
 			return fmt.Errorf("broker.redis.consumer_group is not implemented; remove it from the configuration")
 		}
 		// stream_approximate=false is silently ignored by the broker (only
@@ -717,7 +787,7 @@ func (c *Config) Validate() error {
 		// An unset field is indistinguishable from an explicit false after
 		// parsing, so the field must be set to true explicitly — omitting it
 		// is rejected as well.
-		if !c.Broker.Redis.StreamApproximate {
+		if !redisCfg.StreamApproximate {
 			return fmt.Errorf("broker.redis.stream_approximate must be set to true explicitly (only approximate trimming is implemented; an omitted field parses as false)")
 		}
 	default:
@@ -865,13 +935,30 @@ func (c *Config) validateRegistry() error {
 	// (the same convention the broker config itself uses).
 	r := &reg.Redis
 	b := &c.Broker.Redis
-	if r.Addr == "" {
-		r.Addr = b.Addr
+	// Connection mode/address are inherited as one unit: an explicitly
+	// configured registry address selects its own topology, while an unset
+	// registry connection follows the broker (including Redis Cluster seeds).
+	explicitRegistryAddress := r.Addr != "" || len(r.Addrs) > 0 || r.Cluster
+	if !explicitRegistryAddress {
+		if b.ClusterMode() {
+			r.Cluster = true
+			if len(b.Addrs) > 0 {
+				r.Addrs = append([]string(nil), b.EffectiveAddrs()...)
+			} else {
+				r.Addr = b.Addr
+			}
+		} else {
+			r.Addr = b.Addr
+		}
+	} else if r.ClusterMode() && len(r.EffectiveAddrs()) == 0 && b.ClusterMode() {
+		// A bare registry.redis.cluster=true inherits the broker's seed list.
+		r.Addrs = append([]string(nil), b.EffectiveAddrs()...)
+		r.Addr = ""
 	}
 	if r.Password == "" {
 		r.Password = b.Password
 	}
-	if r.DB == 0 {
+	if !r.ClusterMode() && r.DB == 0 {
 		r.DB = b.DB
 	}
 	if r.PoolSize == 0 {
@@ -890,9 +977,17 @@ func (c *Config) validateRegistry() error {
 		r.WriteTimeout = b.WriteTimeout
 	}
 
-	// The effective addr must be non-empty: the registry needs somewhere to
-	// talk to, whether inherited from broker.redis or set directly.
-	if r.Addr == "" {
+	if r.ClusterMode() {
+		if r.Addr != "" && len(r.Addrs) > 0 {
+			return fmt.Errorf("registry.redis.addr and registry.redis.addrs cannot both be set when Redis Cluster mode is enabled")
+		}
+		if len(r.EffectiveAddrs()) == 0 {
+			return fmt.Errorf("registry.redis.addrs is required when registry.redis.cluster is enabled (set registry.redis.addrs or broker.redis.addrs)")
+		}
+		if r.DB != 0 {
+			return fmt.Errorf("registry.redis.db must be 0 in Redis Cluster mode")
+		}
+	} else if r.Addr == "" {
 		return fmt.Errorf("registry.redis.addr is required when registry.backend is redis (set registry.redis.addr or broker.redis.addr)")
 	}
 

@@ -16,6 +16,7 @@ jobs:
     # 等三处 helper 经 MESSAGELOOP_TEST_REDIS_REQUIRED 把 skip 升级为失败）。
     env:
       MESSAGELOOP_TEST_REDIS_REQUIRED: "1"
+      MESSAGELOOP_TEST_REDIS_CLUSTER_ADDRS: "127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002"
     services:
       # Integration tests (pkg/redisbroker, cluster redis, sdks/go e2e)
       # default to 127.0.0.1:6379 with no password; locally they skip when
@@ -26,6 +27,35 @@ jobs:
           - 6379:6379
     steps:
       - uses: actions/checkout@v4
+
+      - name: Start Redis Cluster
+        run: |
+          for port in 7000 7001 7002; do
+            bus=$((port + 10000))
+            docker run -d --name "redis-cluster-$port" --network host redis:7 \
+              redis-server \
+              --port "$port" \
+              --cluster-enabled yes \
+              --cluster-config-file nodes.conf \
+              --cluster-node-timeout 5000 \
+              --appendonly no \
+              --save "" \
+              --cluster-announce-ip 127.0.0.1 \
+              --cluster-announce-port "$port" \
+              --cluster-announce-bus-port "$bus"
+          done
+          for port in 7000 7001 7002; do
+            for _ in $(seq 1 30); do
+              if docker exec "redis-cluster-$port" redis-cli -p "$port" ping | grep -q PONG; then
+                break
+              fi
+              sleep 1
+            done
+          done
+          docker exec redis-cluster-7000 redis-cli --cluster create \
+            127.0.0.1:7000 127.0.0.1:7001 127.0.0.1:7002 \
+            --cluster-replicas 0 --cluster-yes
+          docker exec redis-cluster-7000 redis-cli --cluster check 127.0.0.1:7000
 
       # 工具链唯一来源：mise.toml（go / buf / node / golangci-lint 全钉版本）
       - uses: jdx/mise-action@v4

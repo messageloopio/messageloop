@@ -27,7 +27,7 @@ import (
 // redisBroker implements stream.Broker using Redis Streams (history)
 // and Redis Pub/Sub (real-time fan-out).
 type redisBroker struct {
-	client  *redis.Client
+	client  redis.UniversalClient
 	opts    *Options
 	handler stream.PublicationHandler
 	// occHandler receives live occupancy events (B2). Set via
@@ -386,11 +386,11 @@ return {seq, add}
 // 5 = maxLen, 6 = stream data, 7 = "1" for approximate trimming, 8 = TTL ms,
 // 9 = pub/sub channel.
 //
-// Compatibility: MessageLoop's Redis target is standalone Redis. These three
-// existing prefixes are not hash-tagged, so a Redis Cluster deployment rejects
-// the script with CROSSSLOT (fail-closed) until a versioned, hash-tagged key
-// migration is introduced. Do not weaken this by moving the lease check into
-// a separate round trip.
+// Key layout: standalone keeps the existing un-tagged prefixes. Cluster mode
+// places the lease, sequence, and stream keys under the shared
+// {messageloop} hash tag, so all three still execute in one slot and this
+// check-and-commit remains atomic. Do not split the lease check out of the
+// script for Cluster compatibility.
 var fencedPublishScript = redis.NewScript(`
 local lease = redis.call('GET', KEYS[1])
 if not lease then return redis.error_reply('ML_SESSION_FENCED') end

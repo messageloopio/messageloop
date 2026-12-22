@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
@@ -105,6 +106,24 @@ func TestNewRegistryResolver(t *testing.T) {
 	require.NotNil(t, resolver)
 	require.NotNil(t, disc)
 	require.NotNil(t, client)
+	require.NoError(t, resolver.Close())
+	require.NoError(t, disc.Close())
+	require.NoError(t, client.Close())
+
+	cluster := &config.Config{
+		Registry: config.RegistryConfig{
+			Enabled: true,
+			Backend: "redis",
+			Redis: config.RegistryRedisConfig{
+				Cluster:   true,
+				Addrs:     []string{"127.0.0.1:7000", "127.0.0.1:7001"},
+				KeyPrefix: config.DefaultRegistryKeyPrefix,
+			},
+		},
+	}
+	resolver, disc, client, err = newRegistryResolver(cluster)
+	require.NoError(t, err)
+	require.IsType(t, &redis.ClusterClient{}, client)
 	require.NoError(t, resolver.Close())
 	require.NoError(t, disc.Close())
 	require.NoError(t, client.Close())

@@ -17,7 +17,7 @@ import (
 // redisPresenceStore implements occupancy.PresenceStore using one TTL key per
 // (channel, client) membership plus a Redis set index per channel.
 type redisPresenceStore struct {
-	client *redis.Client
+	client redis.UniversalClient
 	opts   *Options
 	// synLeaveHook is invoked for every ghost member pruned by an existing
 	// Get/refresh path whose TTL evaporated (B2 §5.3). Set via

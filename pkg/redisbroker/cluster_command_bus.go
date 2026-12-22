@@ -2,7 +2,9 @@
 // presence store, and cluster control-plane adapters.
 //
 // Delivery: cluster command requests travel to the target incarnation's
-// Redis Stream inbox (ml2:cluster:cmd:stream:{nodeID}:{incarnationID}) and are
+// Redis Stream inbox (ml2:cluster:cmd:stream:{nodeID}:{incarnationID}; in
+// Redis Cluster mode the command-bus prefixes carry the {messageloop} hash
+// tag) and are
 // consumed through a per-stream consumer group (XREADGROUP + XAUTOCLAIM +
 // XACK), giving at-least-once delivery with command-id dedupe (PR-KA-C3).
 // Command results still travel over Redis Pub/Sub reply channels. Both
@@ -99,7 +101,7 @@ var (
 )
 
 type redisClusterCommandBus struct {
-	client        *redis.Client
+	client        redis.UniversalClient
 	opts          *Options
 	nodeID        string
 	incarnationID string
@@ -697,7 +699,7 @@ func (b *redisClusterCommandBus) BroadcastCommand(ctx context.Context, cmd *clus
 // requests. Note it deliberately lives outside the ml2:cluster:node: prefix so
 // the C2 node-lease SCAN never touches it.
 func (b *redisClusterCommandBus) streamKey(nodeID, incarnationID string) string {
-	return clusterCommandStreamPrefix + nodeID + ":" + incarnationID
+	return b.opts.ClusterCommandStreamPrefix + nodeID + ":" + incarnationID
 }
 
 // consumerName returns this process's consumer name inside the inbox group:
@@ -710,11 +712,11 @@ func (b *redisClusterCommandBus) consumerName() string {
 }
 
 func (b *redisClusterCommandBus) replyChannel(commandID string) string {
-	return clusterCommandReplyPrefix + commandID
+	return b.opts.ClusterCommandReplyPrefix + commandID
 }
 
 func (b *redisClusterCommandBus) commandStateKey(commandID string) string {
-	return clusterCommandStatePrefix + commandID
+	return b.opts.ClusterCommandStatePrefix + commandID
 }
 
 func (b *redisClusterCommandBus) handleMessage(ctx context.Context, payload string) {

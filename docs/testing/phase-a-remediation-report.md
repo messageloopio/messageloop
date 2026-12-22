@@ -348,14 +348,16 @@ Takeover / Lease loss
 
 ### 5.2 Redis Cluster / Hash Slot
 
-仓库当前生产目标是 standalone Redis，配置与客户端均使用 standalone `redis.Client`。本次不改变既有 Key 名，也不添加 hash tag：
+Phase A 原始修复保持 standalone Redis 的既有 Key 名，不改变：
 
 - `compareAndSwapSessionLeaseScript` 使用 lease + epoch 两个 Key。
 - `compareAndSwapSessionStateScript` 使用 lease + snapshot + epoch 三个 Key。
 - `fencedPublishScript` 使用 lease + seq + stream 三个 Key。
 - `fencedTransientPublishScript` 只使用 lease Key。
 
-因此 Redis Cluster 下多 Key Script 会返回 `CROSSSLOT` 并 fail-closed，而不会绕过 Ownership 检查。真正支持 Cluster 需要一次带 hash tag 的版本化 Key 迁移；不能退回“先读 Lease 再单独写 Stream”的非原子实现。
+后续 Redis Cluster 支持已加入显式 `broker.redis.cluster` / `addrs` 配置。Cluster 模式使用独立的 `ml2:{messageloop}:*` Key/频道命名空间，lease、seq、stream、snapshot、epoch 以及命令总线 Key 全部共享 `{messageloop}` hash tag，因此上述多 Key Script 仍在同一个 Slot 内原子执行，不会退回“先读 Lease 再单独写 Stream”。
+
+该方案是**单 Slot 兼容模式**：它保持既有 Phase A fencing 语义并支持 Redis Cluster 运维/故障转移，但不提供跨 Slot 的频道数据分片；水平分片需要另行设计所有权与数据面协议。standalone 模式仍保持原有 `ml2:*` 布局，Cluster 模式不会自动迁移旧数据。
 
 ### 5.3 Go / 协议 API
 
@@ -510,7 +512,7 @@ Race 测试耗时摘要：
 
 ## 8. 未覆盖场景
 
-- Redis Cluster 真实部署与跨 Slot 行为未执行；按仓库当前目标只验证 standalone Redis，Cluster 路径设计为 `CROSSSLOT` fail-closed。
+- Phase A 原始测试只验证 standalone Redis；后续 Redis Cluster 支持已增加三主真实 Cluster 的 Broker、Fenced Publish/Ownership Epoch、Presence、命令总线、全 Master SCAN 与 Runtime 启动测试。Cluster 主从切换、Slot 迁移和网络分区故障注入仍未执行。
 - Redis 重启、主从切换、网络半开连接、脚本执行期间连接中断等基础设施故障未做真实故障注入。
 - 外部 RPC 服务的业务级幂等键、执行状态查询、结果恢复未实现；本次只区分“未进入 Proxy”和“已进入后结果未知”。
 - Phase C 的 Node-level/Session-level Gap Detection、Stream Catch-up、连续 Offset 协调未实现。
@@ -526,8 +528,8 @@ Race 测试耗时摘要：
 2. **外部 RPC 副作用**
    即使 Fence 取消 Context，外部服务仍可能已提交业务事务。MessageLoop 目前只能返回 `ErrRPCResultUnknown`，不能替外部系统回滚。
 
-3. **Redis Cluster 兼容**
-   多 Key Lua 在 Cluster 上会 fail-closed；支持 Cluster 需要版本化 hash-tag Key 迁移。
+3. **Redis Cluster 单 Slot 兼容模式**
+   Cluster 模式依赖统一 `{messageloop}` hash tag 保持多 Key Lua 原子性，因此所有 MessageLoop Key 位于同一个 Slot；它支持 Cluster 运行与故障转移，但不提供水平数据分片。standalone 与 Cluster 使用不同的 Key 布局，切换模式需要独立的数据迁移方案。
 
 4. **自定义 Transport.Close 契约**
    内置 Transport Close 均有界并能打断在途写；若第三方 Transport 的 `Close` 自身永久阻塞，Session 层无法在无 goroutine 泄漏的前提下强制回收。Transport 实现必须遵守有界 Close 契约。

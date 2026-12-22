@@ -279,8 +279,9 @@ func newBroker(cfg *config.Config) (stream.Broker, error) {
 }
 
 // newRegistryResolver builds the service-registry discovery stack (v1.1 PR-A,
-// design §4.7): an independent *redis.Client (connection-pool isolation from
-// the data-plane broker, design §4.4 rule 4), the registry-redis backend on
+// design §4.7): an independent Redis client (connection-pool isolation from
+// the data-plane broker, design §4.4 rule 4; standalone or Cluster according
+// to registry.redis), the registry-redis backend on
 // top of it, and the node-level registry.Resolver. It returns nils when
 // registry is disabled. The redis parameters are the ones config.Validate
 // resolved (unset fields already inherited from broker.redis); the durations
@@ -288,7 +289,7 @@ func newBroker(cfg *config.Config) (stream.Broker, error) {
 // default rather than erroring. Ownership follows the "whoever builds it
 // closes it" convention: registryredis.New does not close a caller-provided
 // client, so the caller must close the Resolver, the backend, and the client.
-func newRegistryResolver(cfg *config.Config) (*registry.Resolver, *registryredis.Client, *redis.Client, error) {
+func newRegistryResolver(cfg *config.Config) (*registry.Resolver, *registryredis.Client, redis.UniversalClient, error) {
 	if !cfg.Registry.Enabled {
 		return nil, nil, nil, nil
 	}
@@ -297,23 +298,43 @@ func newRegistryResolver(cfg *config.Config) (*registry.Resolver, *registryredis
 		return nil, nil, nil, fmt.Errorf("unsupported registry.backend: %q", cfg.Registry.Backend)
 	}
 	rcfg := cfg.Registry.Redis
-	opts := &redis.Options{
-		Addr:         rcfg.Addr,
-		Password:     rcfg.Password,
-		DB:           rcfg.DB,
-		PoolSize:     rcfg.PoolSize,
-		MinIdleConns: rcfg.MinIdleConns,
-	}
+	var (
+		client       redis.UniversalClient
+		dialTimeout  time.Duration
+		readTimeout  time.Duration
+		writeTimeout time.Duration
+	)
 	if d, err := time.ParseDuration(rcfg.DialTimeout); err == nil {
-		opts.DialTimeout = d
+		dialTimeout = d
 	}
 	if d, err := time.ParseDuration(rcfg.ReadTimeout); err == nil {
-		opts.ReadTimeout = d
+		readTimeout = d
 	}
 	if d, err := time.ParseDuration(rcfg.WriteTimeout); err == nil {
-		opts.WriteTimeout = d
+		writeTimeout = d
 	}
-	client := redis.NewClient(opts)
+	if rcfg.ClusterMode() {
+		client = redis.NewClusterClient(&redis.ClusterOptions{
+			Addrs:        rcfg.EffectiveAddrs(),
+			Password:     rcfg.Password,
+			PoolSize:     rcfg.PoolSize,
+			MinIdleConns: rcfg.MinIdleConns,
+			DialTimeout:  dialTimeout,
+			ReadTimeout:  readTimeout,
+			WriteTimeout: writeTimeout,
+		})
+	} else {
+		client = redis.NewClient(&redis.Options{
+			Addr:         rcfg.Addr,
+			Password:     rcfg.Password,
+			DB:           rcfg.DB,
+			PoolSize:     rcfg.PoolSize,
+			MinIdleConns: rcfg.MinIdleConns,
+			DialTimeout:  dialTimeout,
+			ReadTimeout:  readTimeout,
+			WriteTimeout: writeTimeout,
+		})
+	}
 	disc := registryredis.New(client, registryredis.WithKeyPrefix(rcfg.KeyPrefix))
 	return registry.NewResolver(disc), disc, client, nil
 }
