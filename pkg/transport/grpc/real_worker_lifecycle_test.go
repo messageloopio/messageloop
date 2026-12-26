@@ -81,9 +81,10 @@ func TestAudit_RealGRPCTransportWorkerExitsAfterClose(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	conn, err := grpc.DialContext(
-		ctx,
-		"bufnet",
+	// NewClient defaults to the dns scheme, so name the pass-through one
+	// explicitly: the dialer below ignores the address and uses bufconn.
+	conn, err := grpc.NewClient(
+		"passthrough:///bufnet",
 		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) {
 			return listener.Dial()
 		}),

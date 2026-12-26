@@ -15,9 +15,10 @@ import (
 // ClusterNodeLeaseLister).
 //
 // CompareAndSwapSessionLease uses the production equality predicate
-// (SessionID, NodeID, IncarnationID, LeaseVersion — see fakeLeaseEqual /
-// clusterSessionLeaseEqual) and performs the check and the swap atomically
-// under one lock, so two concurrent CAS(nil) claims have exactly one winner.
+// (SessionID, NodeID, IncarnationID, LeaseVersion — see fakeLeaseEqual and
+// the production Lua compareAndSwapSessionLeaseScript) and performs the
+// check and the swap atomically under one lock, so two concurrent CAS(nil)
+// claims have exactly one winner.
 // There is deliberately no unconditional Put: every lease write goes through
 // the CAS, like the production hot paths.
 type Directory struct {

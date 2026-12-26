@@ -516,8 +516,9 @@ func (a *channelAccumulator) closeLocked() {
 // leftover the drain let arm ourselves, and only then broadcast. The lock
 // guarantees the immediate send and the batch broadcasts never interleave
 // on the wire. Same-channel Deliver is serialized by the broker worker, so
-// no NEWER publication can sneak between the drain and the send.
-func (a *channelAccumulator) immediateDrained(pub *Publication) {
+// no NEWER publication can sneak between the drain and the send. It returns
+// the immediate send's error, like the unbatched path.
+func (a *channelAccumulator) immediateDrained(pub *Publication) error {
 	a.flushAndWait()
 	a.fanoutMu.Lock()
 	defer a.fanoutMu.Unlock()
@@ -527,7 +528,7 @@ func (a *channelAccumulator) immediateDrained(pub *Publication) {
 	if leftover {
 		a.flushUnderFanoutLock(batchTriggerExplicit)
 	}
-	a.batch.immediate(a.ch, pub)
+	return a.batch.immediate(a.ch, pub)
 }
 
 // immediateOrdered sends pub unbatched, ordered against any existing
@@ -536,8 +537,7 @@ func (a *channelAccumulator) immediateDrained(pub *Publication) {
 // serial broker worker as Deliver — so the plain immediate path is safe.
 func (b *publicationBatcher) immediateOrdered(ch string, pub *Publication) error {
 	if acc := b.lookup(ch); acc != nil {
-		acc.immediateDrained(pub)
-		return nil
+		return acc.immediateDrained(pub)
 	}
 	return b.immediate(ch, pub)
 }

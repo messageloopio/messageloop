@@ -240,8 +240,8 @@ return {1, allocated}
 // snapshot write), ARGV[4]/ARGV[5] = lease/snapshot TTL in milliseconds.
 //
 // The compare predicate is exactly the production four-field one
-// (session_id/node_id/incarnation_id/lease_version —
-// clusterSessionLeaseEqual); it is NOT a full-blob comparison, so a
+// (session_id/node_id/incarnation_id/lease_version — the same fields the
+// lease-only CAS script compares); it is NOT a full-blob comparison, so a
 // concurrent same-fence refresh that only moved LastActivityAt/TTL still
 // matches. Serialization is pinned: the lease value written here is the same
 // json.Marshal(ClusterSessionLease) shape the lease-only Lua CAS stores, and
@@ -668,16 +668,6 @@ func leaseSessionID(oldLease, newLease *cluster.ClusterSessionLease) string {
 		return oldLease.SessionID
 	}
 	return ""
-}
-
-func clusterSessionLeaseEqual(left, right *cluster.ClusterSessionLease) bool {
-	if left == nil || right == nil {
-		return left == nil && right == nil
-	}
-	return left.SessionID == right.SessionID &&
-		left.NodeID == right.NodeID &&
-		left.IncarnationID == right.IncarnationID &&
-		left.LeaseVersion == right.LeaseVersion
 }
 
 var _ cluster.SessionDirectory = (*redisSessionDirectory)(nil)
