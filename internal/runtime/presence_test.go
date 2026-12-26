@@ -15,9 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/messageloopio/messageloop/internal/config"
-	"github.com/messageloopio/messageloop/pkg/topics"
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
+	"github.com/deeplooplabs/messageloop/internal/config"
+	"github.com/deeplooplabs/messageloop/pkg/topics"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
 )
 
 // connectAndSubscribe wires a fresh client with the given client ID and

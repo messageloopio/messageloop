@@ -49,7 +49,7 @@ services:
 
   # ==================== messageloop（WS 9080 / 客户端 gRPC 9090 / Server API 9091） ====================
   messageloop:
-    image: ghcr.io/messageloopio/messageloop:sha-b009c71
+    image: ghcr.io/deeplooplabs/messageloop:sha-b009c71
     # 平台 command 覆盖 ENTRYPOINT → 写全命令；--config 指认 Secret 文件投递的
     # mlbridge.yaml（proxy/registry 接线是 config-file-only），鉴权 token 同源
     # 文件导出；admin 面 token 供 mlbridge 经 /registry/v1 自注册（同值 secret）。
@@ -97,7 +97,7 @@ services:
 
   # ==================== mlbridge（Torchwood ⇄ MessageLoop 桥，栈内私有） ====================
   mlbridge:
-    image: ghcr.io/messageloopio/mlbridge:sha-39d254d
+    image: ghcr.io/deeplooplabs/mlbridge:sha-39d254d
     command:
       - sh
       - -c

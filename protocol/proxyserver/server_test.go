@@ -10,8 +10,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	proxypb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/proxy/v2"
-	sharedv2 "github.com/messageloopio/messageloop/protocol/genproto/messageloop/shared/v2"
+	proxypb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/proxy/v2"
+	sharedv2 "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/shared/v2"
 )
 
 func TestServerRPCEchoAndErrorMapping(t *testing.T) {

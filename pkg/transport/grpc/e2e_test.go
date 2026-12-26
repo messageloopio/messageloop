@@ -8,11 +8,11 @@ import (
 	"github.com/stretchr/testify/require"
 	googlegrpc "google.golang.org/grpc"
 
-	"github.com/messageloopio/messageloop/internal/runtime"
-	"github.com/messageloopio/messageloop/internal/wire"
-	"github.com/messageloopio/messageloop/pkg/transport/grpc"
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
-	sharedpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/shared/v2"
+	"github.com/deeplooplabs/messageloop/internal/runtime"
+	"github.com/deeplooplabs/messageloop/internal/wire"
+	"github.com/deeplooplabs/messageloop/pkg/transport/grpc"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
+	sharedpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/shared/v2"
 )
 
 // TestGRPC_ClientStream_PubSub verifies the full gRPC client-streaming pub/sub

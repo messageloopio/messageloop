@@ -11,9 +11,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/lynxland/x/log"
 
-	"github.com/messageloopio/messageloop/internal/channel"
-	"github.com/messageloopio/messageloop/internal/occupancy"
-	"github.com/messageloopio/messageloop/pkg/topics"
+	"github.com/deeplooplabs/messageloop/internal/channel"
+	"github.com/deeplooplabs/messageloop/internal/occupancy"
+	"github.com/deeplooplabs/messageloop/pkg/topics"
 )
 
 const defaultMemoryHistorySize = 256

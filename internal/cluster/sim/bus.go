@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/messageloopio/messageloop/internal/cluster"
+	"github.com/deeplooplabs/messageloop/internal/cluster"
 )
 
 // SimDroppedErrorCode marks a command dropped by Bus.DropNext: the sender

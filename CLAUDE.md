@@ -168,7 +168,7 @@ Client protocol messages defined in `protocol/genproto/messageloop/client/v2/`:
 - `Message` - Wrapper containing Channel, Id, Offset, and Payload
 - `Publication` - Contains Envelopes (array of Message)
 
-Marshalers live in `protocol/marshaler.go` (import `github.com/messageloopio/messageloop/protocol`):
+Marshalers live in `protocol/marshaler.go` (import `github.com/deeplooplabs/messageloop/protocol`):
 - `JSONMarshaler{}` - Standard JSON encoding
 - `ProtobufMarshaler{}` - Protobuf binary encoding
 - `ProtoJSONMarshaler` - Protobuf JSON encoding
@@ -200,7 +200,7 @@ Typed `Disconnect` errors (`internal/wire/disconnect.go`) signal intentional con
 - `internal/survey/` - Survey leaf types (orchestration stays on Node)
 - `cmd/server/` - Server entry point using `lynx` framework
 - `internal/config/` - Configuration structures
-- `protocol/` - Separate Go module (`github.com/messageloopio/messageloop/protocol`) with wire marshalers, generated protobuf Go code, and the proxyserver backend framework
+- `protocol/` - Separate Go module (`github.com/deeplooplabs/messageloop/protocol`) with wire marshalers, generated protobuf Go code, and the proxyserver backend framework
 - `proto/messageloop/` - Protobuf definitions (source)
 - `genproto/` - Generated protobuf (local replace to shared/)
 - `pkg/transport/ws/` - WebSocket transport implementation

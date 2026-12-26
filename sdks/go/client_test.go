@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
-	sharedpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/shared/v2"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
+	sharedpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/shared/v2"
 )
 
 // fakeTransport is a minimal in-memory transport for SDK tests.

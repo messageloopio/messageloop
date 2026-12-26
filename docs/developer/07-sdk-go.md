@@ -4,7 +4,7 @@
 
 ## 概述
 
-- **模块路径**：`github.com/messageloopio/messageloop/sdks/go`（见 `sdks/go/go.mod`）。
+- **模块路径**：`github.com/deeplooplabs/messageloop/sdks/go`（见 `sdks/go/go.mod`）。
 - **Go 版本要求**：`go 1.25.5`。
 - **功能范围**：
   - WebSocket、gRPC、QUIC 与 KCP 客户端，共享同一套 `Client` 接口与消息模型；
@@ -13,7 +13,7 @@
   - 恢复订阅（流式回放 + `RecoverComplete`）、Presence（事件/快照/查询）、Survey（发起与应答）、GapNotice；
   - 心跳（ping/pong，含服务端 Ping 应答）；
   - 代理后端支持：在业务服务中以 gRPC 实现 RPC 处理、认证、ACL 与生命周期钩子，供服务端回调。
-- **依赖**：`gorilla/websocket`、`google.golang.org/grpc`、`github.com/quic-go/quic-go`、`github.com/xtaci/kcp-go/v5`、`google.golang.org/protobuf`、`github.com/google/uuid`，以及同仓库的 `github.com/messageloopio/messageloop/protocol`（生成代码与序列化器）。仓库内通过 `replace github.com/messageloopio/messageloop/protocol => ./../../protocol` 指向本地目录。
+- **依赖**：`gorilla/websocket`、`google.golang.org/grpc`、`github.com/quic-go/quic-go`、`github.com/xtaci/kcp-go/v5`、`google.golang.org/protobuf`、`github.com/google/uuid`，以及同仓库的 `github.com/deeplooplabs/messageloop/protocol`（生成代码与序列化器）。仓库内通过 `replace github.com/deeplooplabs/messageloop/protocol => ./../../protocol` 指向本地目录。
 - **与其他 SDK 的关系**：TypeScript SDK 提供等价能力，API 设计与本文描述的概念一一对应，参见[《TypeScript SDK 指南》](08-sdk-ts.md)。
 
 ## 安装
@@ -21,13 +21,13 @@
 SDK 是独立 module，在项目中引入依赖即可：
 
 ```bash
-go get github.com/messageloopio/messageloop/sdks/go
+go get github.com/deeplooplabs/messageloop/sdks/go
 ```
 
 引入后以别名导入使用：
 
 ```go
-import messageloopgo "github.com/messageloopio/messageloop/sdks/go"
+import messageloopgo "github.com/deeplooplabs/messageloop/sdks/go"
 ```
 
 发布版本遵循 `sdks/go/vX.Y.Z` 形式的模块标签（见[《开发指南》](06-development.md) 的发布流程一节）。仓库内开发时，SDK 通过 `replace` 指令直接引用本地的 `shared` 模块。
@@ -45,7 +45,7 @@ import (
 	"log"
 	"time"
 
-	messageloopgo "github.com/messageloopio/messageloop/sdks/go"
+	messageloopgo "github.com/deeplooplabs/messageloop/sdks/go"
 )
 
 func main() {
@@ -406,7 +406,7 @@ log.Printf("RPC response: %s", resp.String())
 
 RPC 的业务实现位于代理后端：服务端把客户端 RPC 请求转发到后端 gRPC 服务（`proxy/v2` 的 `ProxyService`），后端处理后返回。
 
-后端实现框架**不在 SDK 中**：SDK 是纯客户端库；后端骨架（能力接口、`(channel, method)` 双 glob 路由的 `RPCMux`、gRPC 桥接与错误映射）由 `protocol` 模块的 `protocol/proxyserver` 包提供，后端实现方 `go get github.com/messageloopio/messageloop/protocol` 即得，详见[《Server API 参考》](03-server-api.md)的[《实现 Proxy 后端》](03-server-api.md#实现-proxy-后端protocolproxyserver)一节。可运行示例：`sdks/go/example/proxyserver`（基于 `protocol/proxyserver`）。
+后端实现框架**不在 SDK 中**：SDK 是纯客户端库；后端骨架（能力接口、`(channel, method)` 双 glob 路由的 `RPCMux`、gRPC 桥接与错误映射）由 `protocol` 模块的 `protocol/proxyserver` 包提供，后端实现方 `go get github.com/deeplooplabs/messageloop/protocol` 即得，详见[《Server API 参考》](03-server-api.md)的[《实现 Proxy 后端》](03-server-api.md#实现-proxy-后端protocolproxyserver)一节。可运行示例：`sdks/go/example/proxyserver`（基于 `protocol/proxyserver`）。
 
 ## 错误处理
 

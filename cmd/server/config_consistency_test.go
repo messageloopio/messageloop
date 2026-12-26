@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
-	"github.com/messageloopio/messageloop/internal/config"
-	"github.com/messageloopio/messageloop/internal/runtime"
+	"github.com/deeplooplabs/messageloop/internal/config"
+	"github.com/deeplooplabs/messageloop/internal/runtime"
 )
 
 // TestRepositoryConfigsValidateAndPrebind parses every YAML config shipped in

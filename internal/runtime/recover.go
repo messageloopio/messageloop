@@ -7,10 +7,10 @@ import (
 
 	"github.com/lynxland/x/log"
 
-	"github.com/messageloopio/messageloop/pkg/topics"
-	"github.com/messageloopio/messageloop/protocol"
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
-	sharedv2 "github.com/messageloopio/messageloop/protocol/genproto/messageloop/shared/v2"
+	"github.com/deeplooplabs/messageloop/pkg/topics"
+	"github.com/deeplooplabs/messageloop/protocol"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
+	sharedv2 "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/shared/v2"
 )
 
 // RecoverStatus classifies the outcome of one channel recovery attempt.

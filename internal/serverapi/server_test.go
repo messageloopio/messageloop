@@ -8,11 +8,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/messageloopio/messageloop/internal/runtime"
-	"github.com/messageloopio/messageloop/internal/serverapi"
-	"github.com/messageloopio/messageloop/pkg/transport/grpc"
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
-	serverv2 "github.com/messageloopio/messageloop/protocol/genproto/messageloop/server/v2"
+	"github.com/deeplooplabs/messageloop/internal/runtime"
+	"github.com/deeplooplabs/messageloop/internal/serverapi"
+	"github.com/deeplooplabs/messageloop/pkg/transport/grpc"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
+	serverv2 "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/server/v2"
 )
 
 // TestPrepareServer_RegistersOnlyAPIService verifies the Server API listener

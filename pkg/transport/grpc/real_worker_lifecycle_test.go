@@ -13,8 +13,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 
-	protocol "github.com/messageloopio/messageloop/internal/wire"
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
+	protocol "github.com/deeplooplabs/messageloop/internal/wire"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
 )
 
 type sendMsgRecorder struct {

@@ -14,11 +14,11 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 
-	"github.com/messageloopio/messageloop/internal/config"
-	"github.com/messageloopio/messageloop/internal/proxy"
-	"github.com/messageloopio/messageloop/internal/runtime"
-	"github.com/messageloopio/messageloop/internal/stream"
-	shared "github.com/messageloopio/messageloop/protocol"
+	"github.com/deeplooplabs/messageloop/internal/config"
+	"github.com/deeplooplabs/messageloop/internal/proxy"
+	"github.com/deeplooplabs/messageloop/internal/runtime"
+	"github.com/deeplooplabs/messageloop/internal/stream"
+	shared "github.com/deeplooplabs/messageloop/protocol"
 )
 
 type multiBlockingRPCProxy struct {

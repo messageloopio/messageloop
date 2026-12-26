@@ -14,14 +14,14 @@ import (
 	"github.com/lynxland/x/log"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/messageloopio/messageloop/internal/cluster"
-	"github.com/messageloopio/messageloop/internal/metrics"
+	"github.com/deeplooplabs/messageloop/internal/cluster"
+	"github.com/deeplooplabs/messageloop/internal/metrics"
 
-	"github.com/messageloopio/messageloop/internal/channel"
-	"github.com/messageloopio/messageloop/internal/config"
-	"github.com/messageloopio/messageloop/internal/occupancy"
-	"github.com/messageloopio/messageloop/internal/stream"
-	"github.com/messageloopio/messageloop/pkg/topics"
+	"github.com/deeplooplabs/messageloop/internal/channel"
+	"github.com/deeplooplabs/messageloop/internal/config"
+	"github.com/deeplooplabs/messageloop/internal/occupancy"
+	"github.com/deeplooplabs/messageloop/internal/stream"
+	"github.com/deeplooplabs/messageloop/pkg/topics"
 )
 
 // redisBroker implements stream.Broker using Redis Streams (history)

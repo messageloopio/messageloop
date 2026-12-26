@@ -14,7 +14,7 @@ package proxyserver
 import (
 	"context"
 
-	proxypb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/proxy/v2"
+	proxypb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/proxy/v2"
 )
 
 // RPCHandler handles client RPC requests forwarded by the MessageLoop server.

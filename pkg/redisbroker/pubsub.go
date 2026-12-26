@@ -9,9 +9,9 @@ import (
 	"github.com/lynxland/x/log"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/messageloopio/messageloop/internal/channel"
-	"github.com/messageloopio/messageloop/internal/occupancy"
-	"github.com/messageloopio/messageloop/internal/stream"
+	"github.com/deeplooplabs/messageloop/internal/channel"
+	"github.com/deeplooplabs/messageloop/internal/occupancy"
+	"github.com/deeplooplabs/messageloop/internal/stream"
 )
 
 // pubsubBufferSize is the go-redis Go channel buffer for live publications.

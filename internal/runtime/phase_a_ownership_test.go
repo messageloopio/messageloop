@@ -7,11 +7,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	clusterpkg "github.com/messageloopio/messageloop/internal/cluster"
-	"github.com/messageloopio/messageloop/internal/runtime"
-	"github.com/messageloopio/messageloop/internal/session"
-	"github.com/messageloopio/messageloop/pkg/redisbroker"
-	shared "github.com/messageloopio/messageloop/protocol"
+	clusterpkg "github.com/deeplooplabs/messageloop/internal/cluster"
+	"github.com/deeplooplabs/messageloop/internal/runtime"
+	"github.com/deeplooplabs/messageloop/internal/session"
+	"github.com/deeplooplabs/messageloop/pkg/redisbroker"
+	shared "github.com/deeplooplabs/messageloop/protocol"
 )
 
 const phaseARedisDB = 14

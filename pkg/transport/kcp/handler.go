@@ -12,12 +12,12 @@ import (
 	"github.com/lynxland/x/log"
 	kcpgo "github.com/xtaci/kcp-go/v5"
 
-	"github.com/messageloopio/messageloop/internal/runtime"
-	"github.com/messageloopio/messageloop/internal/session"
-	"github.com/messageloopio/messageloop/internal/wire"
-	"github.com/messageloopio/messageloop/protocol"
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
-	sharedpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/shared/v2"
+	"github.com/deeplooplabs/messageloop/internal/runtime"
+	"github.com/deeplooplabs/messageloop/internal/session"
+	"github.com/deeplooplabs/messageloop/internal/wire"
+	"github.com/deeplooplabs/messageloop/protocol"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
+	sharedpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/shared/v2"
 )
 
 const (

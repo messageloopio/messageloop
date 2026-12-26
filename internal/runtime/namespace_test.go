@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/messageloopio/messageloop/internal/config"
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
+	"github.com/deeplooplabs/messageloop/internal/config"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
 )
 
 // connectEnvelope builds a v2 Connect inbound message.

@@ -15,10 +15,10 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/messageloopio/messageloop/internal/session"
-	"github.com/messageloopio/messageloop/internal/wire"
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
-	sharedpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/shared/v2"
+	"github.com/deeplooplabs/messageloop/internal/session"
+	"github.com/deeplooplabs/messageloop/internal/wire"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
+	sharedpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/shared/v2"
 )
 
 // fakeBidiStream is an in-memory gRPC bidi stream that records concurrent

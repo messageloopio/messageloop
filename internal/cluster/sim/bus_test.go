@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/messageloopio/messageloop/internal/cluster"
+	"github.com/deeplooplabs/messageloop/internal/cluster"
 )
 
 func takeoverCommand(targetNode, targetIncarnation string) *cluster.ClusterCommand {

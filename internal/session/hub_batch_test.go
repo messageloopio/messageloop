@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
 )
 
 // TestHub_BroadcastPublications_MultiMessage pins the batching frame shape:

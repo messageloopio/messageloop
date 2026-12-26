@@ -5,9 +5,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/messageloopio/messageloop/internal/config"
-	"github.com/messageloopio/messageloop/internal/stream"
-	"github.com/messageloopio/messageloop/pkg/topics"
+	"github.com/deeplooplabs/messageloop/internal/config"
+	"github.com/deeplooplabs/messageloop/internal/stream"
+	"github.com/deeplooplabs/messageloop/pkg/topics"
 )
 
 // TestRedisBroker_Publish_RejectsMalformedChannel pins B1: the Redis broker's

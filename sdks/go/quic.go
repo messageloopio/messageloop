@@ -10,8 +10,8 @@ import (
 
 	"github.com/quic-go/quic-go"
 
-	"github.com/messageloopio/messageloop/protocol"
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
+	"github.com/deeplooplabs/messageloop/protocol"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
 )
 
 const defaultQUICMaxFrameSize = 16 << 20

@@ -128,7 +128,7 @@ services:
     # 刻意不设 build 段：Dokploy 的 compose 部署恒带 --build，服务一旦有
     # build 段就会在部署机上源码构建并冒用本镜像名（GHCR 拉取路径被遮蔽，
     # 小内存 VPS 还可能 OOM）。版本建议钉 tag（如 :v1.1.0）而非 :latest。
-    image: ${MESSAGELOOP_IMAGE:-ghcr.io/messageloopio/messageloop:latest}
+    image: ${MESSAGELOOP_IMAGE:-ghcr.io/deeplooplabs/messageloop:latest}
     # 每次部署强制校验并拉取 registry 侧镜像：compose 对本地已存在的 :latest
     # 不会自动重新拉取，Redeploy 会一直跑旧镜像（本部署踩过的坑）。
     pull_policy: always
@@ -193,7 +193,7 @@ services:
     # 凭证撤销复验环、analytics 计量、send/history 写穿。镜像由 mlbridge
     # 仓库的 GitHub Actions docker-publish workflow 发布。仅挂 default 网络：
     # 内部组件，不经 Traefik 暴露，无宿主端口。
-    image: ${MLBRIDGE_IMAGE:-ghcr.io/messageloopio/mlbridge:latest}
+    image: ${MLBRIDGE_IMAGE:-ghcr.io/deeplooplabs/mlbridge:latest}
     pull_policy: always
     environment: *bridge-env
     networks:

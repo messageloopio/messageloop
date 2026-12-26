@@ -14,7 +14,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	_ "google.golang.org/grpc/encoding/gzip"
 
-	"github.com/messageloopio/messageloop/internal/proxy"
+	"github.com/deeplooplabs/messageloop/internal/proxy"
 )
 
 type Options struct {

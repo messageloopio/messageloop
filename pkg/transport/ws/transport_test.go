@@ -19,8 +19,8 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 
-	"github.com/messageloopio/messageloop/internal/session"
-	"github.com/messageloopio/messageloop/internal/wire"
+	"github.com/deeplooplabs/messageloop/internal/session"
+	"github.com/deeplooplabs/messageloop/internal/wire"
 )
 
 // TestTransport_CloseClosesFDWhenPeerRST is the regression test for P1-B6: a

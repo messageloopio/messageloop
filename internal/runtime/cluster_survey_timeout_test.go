@@ -8,10 +8,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/messageloopio/messageloop/internal/runtime"
-	"github.com/messageloopio/messageloop/internal/session"
-	"github.com/messageloopio/messageloop/internal/survey"
-	shared "github.com/messageloopio/messageloop/protocol"
+	"github.com/deeplooplabs/messageloop/internal/runtime"
+	"github.com/deeplooplabs/messageloop/internal/session"
+	"github.com/deeplooplabs/messageloop/internal/survey"
+	shared "github.com/deeplooplabs/messageloop/protocol"
 )
 
 // TestClusterRedis_SurveyDefaultTimeoutReturnsRemoteResults pins the P0-1

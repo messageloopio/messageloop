@@ -10,9 +10,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
 
-	"github.com/messageloopio/messageloop/internal/config"
+	"github.com/deeplooplabs/messageloop/internal/config"
 )
 
 // batchRecorder captures the batcher's two delivery paths and their order.

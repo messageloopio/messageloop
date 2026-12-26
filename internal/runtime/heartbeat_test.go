@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/messageloopio/messageloop/internal/config"
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
-	sharedpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/shared/v2"
+	"github.com/deeplooplabs/messageloop/internal/config"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
+	sharedpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/shared/v2"
 )
 
 // newHeartbeatNode builds a node with the given heartbeat config plus a fresh

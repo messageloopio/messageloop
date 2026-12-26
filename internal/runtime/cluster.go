@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/messageloopio/messageloop/internal/cluster"
+	"github.com/deeplooplabs/messageloop/internal/cluster"
 )
 
 // ClusterDependencies groups the control-plane adapters used by a cluster-enabled node.

@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/messageloopio/messageloop/internal/stream"
+	"github.com/deeplooplabs/messageloop/internal/stream"
 )
 
 func TestParseStreamOffsetRoundTrip(t *testing.T) {

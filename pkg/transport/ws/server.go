@@ -9,7 +9,7 @@ import (
 	"github.com/lynxland/lynx"
 	"github.com/lynxland/x/log"
 
-	"github.com/messageloopio/messageloop/internal/runtime"
+	"github.com/deeplooplabs/messageloop/internal/runtime"
 )
 
 type Server struct {

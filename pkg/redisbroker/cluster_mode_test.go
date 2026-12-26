@@ -11,11 +11,11 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 
-	"github.com/messageloopio/messageloop/internal/cluster"
-	"github.com/messageloopio/messageloop/internal/config"
-	"github.com/messageloopio/messageloop/internal/occupancy"
-	"github.com/messageloopio/messageloop/internal/redistest"
-	"github.com/messageloopio/messageloop/internal/stream"
+	"github.com/deeplooplabs/messageloop/internal/cluster"
+	"github.com/deeplooplabs/messageloop/internal/config"
+	"github.com/deeplooplabs/messageloop/internal/occupancy"
+	"github.com/deeplooplabs/messageloop/internal/redistest"
+	"github.com/deeplooplabs/messageloop/internal/stream"
 )
 
 func TestRedisClusterOptions_ShareOneHashTag(t *testing.T) {

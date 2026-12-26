@@ -11,10 +11,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	googlegrpc "google.golang.org/grpc"
 
-	"github.com/messageloopio/messageloop/internal/authz"
-	"github.com/messageloopio/messageloop/internal/runtime"
-	"github.com/messageloopio/messageloop/pkg/transport/grpc"
-	serverv2 "github.com/messageloopio/messageloop/protocol/genproto/messageloop/server/v2"
+	"github.com/deeplooplabs/messageloop/internal/authz"
+	"github.com/deeplooplabs/messageloop/internal/runtime"
+	"github.com/deeplooplabs/messageloop/pkg/transport/grpc"
+	serverv2 "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/server/v2"
 )
 
 // PrepareServer pre-binds a listener and registers the Server API behind

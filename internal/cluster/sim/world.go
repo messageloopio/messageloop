@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"time"
 
-	clusterpkg "github.com/messageloopio/messageloop/internal/cluster"
-	"github.com/messageloopio/messageloop/internal/runtime"
-	"github.com/messageloopio/messageloop/internal/session"
-	"github.com/messageloopio/messageloop/internal/wire"
-	"github.com/messageloopio/messageloop/protocol"
+	clusterpkg "github.com/deeplooplabs/messageloop/internal/cluster"
+	"github.com/deeplooplabs/messageloop/internal/runtime"
+	"github.com/deeplooplabs/messageloop/internal/session"
+	"github.com/deeplooplabs/messageloop/internal/wire"
+	"github.com/deeplooplabs/messageloop/protocol"
 )
 
 // World is the deterministic two-node fencing fixture: nodes A and B are real

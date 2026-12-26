@@ -17,7 +17,7 @@ permissions:
   packages: write
 
 env:
-  IMAGE: ghcr.io/messageloopio/messageloop
+  IMAGE: ghcr.io/deeplooplabs/messageloop
 
 jobs:
   build-push:

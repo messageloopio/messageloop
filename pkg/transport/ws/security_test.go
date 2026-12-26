@@ -16,8 +16,8 @@ import (
 
 	// Aliased so the standard runtime.MemStats can be used alongside the
 	// node runtime in the same file.
-	noderuntime "github.com/messageloopio/messageloop/internal/runtime"
-	ws "github.com/messageloopio/messageloop/pkg/transport/ws"
+	noderuntime "github.com/deeplooplabs/messageloop/internal/runtime"
+	ws "github.com/deeplooplabs/messageloop/pkg/transport/ws"
 )
 
 // This file is the safety fixture for the WebSocket decompression-bomb fix

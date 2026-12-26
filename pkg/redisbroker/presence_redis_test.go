@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/messageloopio/messageloop/internal/occupancy"
+	"github.com/deeplooplabs/messageloop/internal/occupancy"
 )
 
 // Task 13d: presence index TTL must match the member TTL, and Remove must

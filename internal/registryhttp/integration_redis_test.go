@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/messageloopio/messageloop/internal/redistest"
-	"github.com/messageloopio/messageloop/protocol/registrant"
+	"github.com/deeplooplabs/messageloop/internal/redistest"
+	"github.com/deeplooplabs/messageloop/protocol/registrant"
 )
 
 // TestClosedLoopWithRedis pins the full registrant contract in one run: the

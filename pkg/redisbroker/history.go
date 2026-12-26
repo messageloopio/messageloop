@@ -11,7 +11,7 @@ import (
 	"github.com/lynxland/x/log"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/messageloopio/messageloop/internal/stream"
+	"github.com/deeplooplabs/messageloop/internal/stream"
 )
 
 // getHistory retrieves publications from the Redis Stream for ch with

@@ -19,7 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/messageloopio/messageloop/internal/config"
+	"github.com/deeplooplabs/messageloop/internal/config"
 )
 
 // Batch flush triggers, used as the histogram label. "explicit" is the

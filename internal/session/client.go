@@ -16,13 +16,13 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/messageloopio/messageloop/internal/proxy"
-	"github.com/messageloopio/messageloop/internal/survey"
-	"github.com/messageloopio/messageloop/internal/wire"
-	"github.com/messageloopio/messageloop/pkg/topics"
-	"github.com/messageloopio/messageloop/protocol"
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
-	sharedv2 "github.com/messageloopio/messageloop/protocol/genproto/messageloop/shared/v2"
+	"github.com/deeplooplabs/messageloop/internal/proxy"
+	"github.com/deeplooplabs/messageloop/internal/survey"
+	"github.com/deeplooplabs/messageloop/internal/wire"
+	"github.com/deeplooplabs/messageloop/pkg/topics"
+	"github.com/deeplooplabs/messageloop/protocol"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
+	sharedv2 "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/shared/v2"
 )
 
 // NewClient creates a client session bound to a transport connection. The

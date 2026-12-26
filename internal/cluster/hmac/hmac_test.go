@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/messageloopio/messageloop/internal/cluster"
+	"github.com/deeplooplabs/messageloop/internal/cluster"
 )
 
 var testKey = []byte("0123456789abcdef0123456789abcdef") // 32 bytes

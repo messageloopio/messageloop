@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	mlmetrics "github.com/messageloopio/messageloop/internal/metrics"
-	"github.com/messageloopio/messageloop/internal/redistest"
+	mlmetrics "github.com/deeplooplabs/messageloop/internal/metrics"
+	"github.com/deeplooplabs/messageloop/internal/redistest"
 )
 
 // The integration suites each own a dedicated Redis logical DB (12 command

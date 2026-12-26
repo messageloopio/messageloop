@@ -11,8 +11,8 @@ import (
 	"github.com/quic-go/quic-go"
 	"github.com/stretchr/testify/require"
 
-	"github.com/messageloopio/messageloop/internal/session"
-	shared "github.com/messageloopio/messageloop/protocol"
+	"github.com/deeplooplabs/messageloop/internal/session"
+	shared "github.com/deeplooplabs/messageloop/protocol"
 )
 
 // TestWrapPeerGone pins the write-error classification contract of ADR-0001:

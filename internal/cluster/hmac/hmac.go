@@ -28,7 +28,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/messageloopio/messageloop/internal/cluster"
+	"github.com/deeplooplabs/messageloop/internal/cluster"
 )
 
 // MaxClockSkew bounds the accepted distance between a command's or result's

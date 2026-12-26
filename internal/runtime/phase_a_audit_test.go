@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	clusterpkg "github.com/messageloopio/messageloop/internal/cluster"
+	clusterpkg "github.com/deeplooplabs/messageloop/internal/cluster"
 )
 
 type auditLeaseDirectory struct {

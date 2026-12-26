@@ -9,9 +9,9 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"github.com/messageloopio/messageloop/internal/config"
+	"github.com/deeplooplabs/messageloop/internal/config"
 
-	"github.com/messageloopio/messageloop/internal/occupancy"
+	"github.com/deeplooplabs/messageloop/internal/occupancy"
 )
 
 // redisPresenceStore implements occupancy.PresenceStore using one TTL key per

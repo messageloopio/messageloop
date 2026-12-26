@@ -24,10 +24,10 @@ import (
 
 	"google.golang.org/grpc"
 
-	"github.com/messageloopio/messageloop/_examples/chatroom/internal/chatroom"
-	proxy "github.com/messageloopio/messageloop/protocol/genproto/messageloop/proxy/v2"
-	sharedv2 "github.com/messageloopio/messageloop/protocol/genproto/messageloop/shared/v2"
-	"github.com/messageloopio/messageloop/protocol/proxyserver"
+	"github.com/deeplooplabs/messageloop/_examples/chatroom/internal/chatroom"
+	proxy "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/proxy/v2"
+	sharedv2 "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/shared/v2"
+	"github.com/deeplooplabs/messageloop/protocol/proxyserver"
 )
 
 // apiAddr points at the demo server's api gRPC API; align with config.yaml.

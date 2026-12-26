@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	proxypb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/proxy/v2"
-	sharedv2 "github.com/messageloopio/messageloop/protocol/genproto/messageloop/shared/v2"
+	proxypb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/proxy/v2"
+	sharedv2 "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/shared/v2"
 )
 
 // ErrNotInvoked marks an RPC that was canceled or expired after routing but

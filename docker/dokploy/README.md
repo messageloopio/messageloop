@@ -22,7 +22,7 @@ Torchwood 的公开 Server API 通信——部署时需提供 Torchwood 网关�
 3. **镜像只拉不编**：compose 刻意不设 `build:` 段——Dokploy 的 compose
    部署恒带 `--build`，服务一旦有 build 段就会在部署机上源码构建并冒用镜像名
    （GHCR 拉取路径被遮蔽，小内存 VPS 还可能 OOM）。镜像来自 GHCR
-   （`ghcr.io/messageloopio/messageloop` 与 `ghcr.io/messageloopio/mlbridge`，
+   （`ghcr.io/deeplooplabs/messageloop` 与 `ghcr.io/deeplooplabs/mlbridge`，
    GitHub Actions docker-publish workflow 随 main/v* 自动发布）。
 
 > **迁移中**：本栈的 fleetly（受控子集平台）部署形态已就绪（`docker/fleetly/`），
@@ -65,7 +65,7 @@ Torchwood 的公开 Server API 通信——部署时需提供 Torchwood 网关�
 | `MESSAGELOOP_API_DOMAIN` | ✅ | Server API gRPC 域名，如 `api.example.com`（TLS 终结 → h2c 9091）。租户后端以 `authorization: Bearer <token>` 或 `x-api-key: <API Key>` 调用 `messageloop.server.v2.APIService`——API Key 的能力位/命名空间见 mlbridge 仓库 README 的 scope 表 |
 | `MLBRIDGE_TORCHWOOD_BASE_URL` | ✅ | Torchwood 网关地址。同机 Dokploy 部署走内网直连 `http://torchwood-server:9080`（Torchwood 的 server 容器名；mlbridge 已挂 dokploy-network，别名里没有 `torchwood`）；跨机/独立部署用公网 `https://tw.example.com` |
 | `MLBRIDGE_TORCHWOOD_PROJECTS` | ✅ | JSON 数组 `[{"project_id":"myproj","api_key":"sk-..."}]`；key 需含 `users.read`、`databases.read/write`、`runbooks.read/write`、`analytics.write`（资源供给用 mlbridge 仓库 `runbooks/`） |
-| `MLBRIDGE_IMAGE` | | mlbridge 镜像引用，默认 `ghcr.io/messageloopio/mlbridge:latest`；建议钉版本 tag |
+| `MLBRIDGE_IMAGE` | | mlbridge 镜像引用，默认 `ghcr.io/deeplooplabs/mlbridge:latest`；建议钉版本 tag |
 | `MLBRIDGE_REVALIDATE_INTERVAL` | | 凭证复验环间隔，默认 `5m`（撤销上界 = 复验间隔 + TW 校验缓存 30s） |
 | `MLBRIDGE_WRITE_THROUGH_CHANNELS` | | 写穿频道 JSON 数组，默认 `["**"]`（全频道写穿；瞬态频道不会被 send 路径触及） |
 | `MLBRIDGE_METERING_ENABLED` / `MLBRIDGE_METERING_FLUSH_INTERVAL` | | 用量计量开关与批量间隔，默认开 / `15s` |
@@ -75,7 +75,7 @@ Torchwood 的公开 Server API 通信——部署时需提供 Torchwood 网关�
 | `MESSAGELOOP_TRANSPORT_WEBSOCKET_ALLOWED_ORIGINS` | | 收紧来源：逗号分隔列表，**且必须同时设** `…ALLOW_ALL_ORIGINS=false`（allow_all 优先级更高） |
 | `MESSAGELOOP_SERVER_HTTP_AUTH_TOKEN` | | /health、/metrics 的 token。8080 默认绑回环不发布不路由；改非回环绑定（如发布 8080）必须设置（G5 fail-closed，否则 Validate 拒绝启动），并同步改 healthcheck |
 | `MESSAGELOOP_GRPC_PORT` / `MESSAGELOOP_API_GRPC_PORT` | | 宿主回环端口，默认 `9090` / `9091`；冲突时改 |
-| `MESSAGELOOP_IMAGE` | | 镜像引用，默认 `ghcr.io/messageloopio/messageloop:latest`；建议钉版本 tag |
+| `MESSAGELOOP_IMAGE` | | 镜像引用，默认 `ghcr.io/deeplooplabs/messageloop:latest`；建议钉版本 tag |
 | `MESSAGELOOP_TRANSPORT_QUIC_ADDR` / `…KCP_ADDR` | | 启用 UDP 传输（默认空=关闭）；还需放开 ports 的 udp 行并配置 TLS（§4.3） |
 
 ## 3. 域名绑定（compose Traefik label，不用 Domains UI）
@@ -197,7 +197,7 @@ curl -I http://<WS域名>/            # 301 → https
 ## 8. 构建与镜像
 
 - **默认（GHCR 预构建）**：GitHub Actions `docker-publish` workflow 随 main
-  push 发布 `ghcr.io/messageloopio/messageloop:latest`（+ `main`/sha 标签）、
+  push 发布 `ghcr.io/deeplooplabs/messageloop:latest`（+ `main`/sha 标签）、
   随 `v*` tag 发布 semver 标签；mlbridge 镜像同理。Redeploy 只拉不编；回滚 =
   Environment 把 `MESSAGELOOP_IMAGE` / `MLBRIDGE_IMAGE` 钉到旧 tag。
   ⚠ 两个镜像建议成对升级（桥与内核共享 proxy 协议契约，见 mlbridge

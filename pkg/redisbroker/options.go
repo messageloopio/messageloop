@@ -3,7 +3,7 @@ package redisbroker
 import (
 	"time"
 
-	"github.com/messageloopio/messageloop/internal/config"
+	"github.com/deeplooplabs/messageloop/internal/config"
 )
 
 const (

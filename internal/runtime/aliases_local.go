@@ -5,16 +5,16 @@
 package runtime
 
 import (
-	"github.com/messageloopio/messageloop/internal/authz"
-	"github.com/messageloopio/messageloop/internal/channel"
-	"github.com/messageloopio/messageloop/internal/cluster"
-	"github.com/messageloopio/messageloop/internal/metrics"
-	"github.com/messageloopio/messageloop/internal/occupancy"
-	"github.com/messageloopio/messageloop/internal/session"
-	"github.com/messageloopio/messageloop/internal/stream"
-	"github.com/messageloopio/messageloop/internal/survey"
-	"github.com/messageloopio/messageloop/internal/wire"
-	"github.com/messageloopio/messageloop/protocol"
+	"github.com/deeplooplabs/messageloop/internal/authz"
+	"github.com/deeplooplabs/messageloop/internal/channel"
+	"github.com/deeplooplabs/messageloop/internal/cluster"
+	"github.com/deeplooplabs/messageloop/internal/metrics"
+	"github.com/deeplooplabs/messageloop/internal/occupancy"
+	"github.com/deeplooplabs/messageloop/internal/session"
+	"github.com/deeplooplabs/messageloop/internal/stream"
+	"github.com/deeplooplabs/messageloop/internal/survey"
+	"github.com/deeplooplabs/messageloop/internal/wire"
+	"github.com/deeplooplabs/messageloop/protocol"
 )
 
 // --- internal/protocol ---

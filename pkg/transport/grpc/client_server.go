@@ -6,8 +6,8 @@ import (
 	googlegrpc "google.golang.org/grpc"
 	"google.golang.org/grpc/keepalive"
 
-	"github.com/messageloopio/messageloop/internal/runtime"
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
+	"github.com/deeplooplabs/messageloop/internal/runtime"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
 )
 
 // Client transport keepalive tuning (P0-6). The session heartbeat works at

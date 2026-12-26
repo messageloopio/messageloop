@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 
-	"github.com/messageloopio/messageloop/internal/proxy"
+	"github.com/deeplooplabs/messageloop/internal/proxy"
 )
 
 func validTransport() Transport {

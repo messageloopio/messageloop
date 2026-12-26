@@ -10,8 +10,8 @@ import (
 	"github.com/lynxland/x/log"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/messageloopio/messageloop/internal/session"
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
+	"github.com/deeplooplabs/messageloop/internal/session"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
 )
 
 const (

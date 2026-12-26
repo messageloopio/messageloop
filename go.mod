@@ -1,10 +1,11 @@
-module github.com/messageloopio/messageloop
+module github.com/deeplooplabs/messageloop
 
 go 1.26.5
 
-replace github.com/messageloopio/messageloop/protocol => ./protocol
+replace github.com/deeplooplabs/messageloop/protocol => ./protocol
 
 require (
+	github.com/deeplooplabs/messageloop/protocol v1.0.0-rc.3
 	github.com/gobwas/glob v1.1.0
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
@@ -13,7 +14,6 @@ require (
 	github.com/lynxland/lynx/contrib/registry-redis v1.21.0
 	github.com/lynxland/lynx/contrib/zap v1.21.0
 	github.com/lynxland/x v0.2.0
-	github.com/messageloopio/messageloop/protocol v1.0.0-rc.2
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	github.com/quic-go/quic-go v0.65.0

@@ -9,7 +9,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/messageloopio/messageloop/pkg/topics"
+	"github.com/deeplooplabs/messageloop/pkg/topics"
 )
 
 // ErrPatternNotRoutable is returned by CompileInterest (and by the broker

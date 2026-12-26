@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/messageloopio/messageloop/pkg/topics"
+	"github.com/deeplooplabs/messageloop/pkg/topics"
 )
 
 // TestCompileInterest_Table pins the §4 table of PR-KA-A3: every row must

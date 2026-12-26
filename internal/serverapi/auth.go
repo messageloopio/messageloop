@@ -20,9 +20,9 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
-	"github.com/messageloopio/messageloop/internal/authz"
-	"github.com/messageloopio/messageloop/internal/proxy"
-	"github.com/messageloopio/messageloop/pkg/topics"
+	"github.com/deeplooplabs/messageloop/internal/authz"
+	"github.com/deeplooplabs/messageloop/internal/proxy"
+	"github.com/deeplooplabs/messageloop/pkg/topics"
 )
 
 // The Server API key authentication chain (design §2.3): a unary interceptor

@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/messageloopio/messageloop/internal/cluster"
+	"github.com/deeplooplabs/messageloop/internal/cluster"
 )
 
 // Directory is the simulator's authoritative in-memory session directory: one

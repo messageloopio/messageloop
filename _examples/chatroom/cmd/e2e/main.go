@@ -31,8 +31,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/messageloopio/messageloop/_examples/chatroom/internal/chatroom"
-	messageloopgo "github.com/messageloopio/messageloop/sdks/go"
+	"github.com/deeplooplabs/messageloop/_examples/chatroom/internal/chatroom"
+	messageloopgo "github.com/deeplooplabs/messageloop/sdks/go"
 )
 
 var (

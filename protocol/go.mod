@@ -1,4 +1,4 @@
-module github.com/messageloopio/messageloop/protocol
+module github.com/deeplooplabs/messageloop/protocol
 
 go 1.26.5
 

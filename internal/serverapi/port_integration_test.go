@@ -13,11 +13,11 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 
-	"github.com/messageloopio/messageloop/internal/runtime"
-	"github.com/messageloopio/messageloop/internal/serverapi"
-	"github.com/messageloopio/messageloop/pkg/transport/grpc"
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
-	serverv2 "github.com/messageloopio/messageloop/protocol/genproto/messageloop/server/v2"
+	"github.com/deeplooplabs/messageloop/internal/runtime"
+	"github.com/deeplooplabs/messageloop/internal/serverapi"
+	"github.com/deeplooplabs/messageloop/pkg/transport/grpc"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
+	serverv2 "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/server/v2"
 )
 
 func startPreparedServer(t *testing.T, server *grpc.Server) {

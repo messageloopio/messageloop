@@ -63,7 +63,7 @@ import (
 	"strings"
 	"time"
 
-	messageloopgo "github.com/messageloopio/messageloop/sdks/go"
+	messageloopgo "github.com/deeplooplabs/messageloop/sdks/go"
 )
 
 func main() {

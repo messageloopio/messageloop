@@ -3,7 +3,7 @@ package authz
 import (
 	"slices"
 
-	"github.com/messageloopio/messageloop/pkg/topics"
+	"github.com/deeplooplabs/messageloop/pkg/topics"
 )
 
 // APIIdentity is the authenticated identity of one admin API call

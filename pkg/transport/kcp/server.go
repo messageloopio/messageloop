@@ -14,7 +14,7 @@ import (
 	"github.com/lynxland/x/log"
 	kcpgo "github.com/xtaci/kcp-go/v5"
 
-	"github.com/messageloopio/messageloop/internal/runtime"
+	"github.com/deeplooplabs/messageloop/internal/runtime"
 )
 
 // Options configures the KCP client listener.

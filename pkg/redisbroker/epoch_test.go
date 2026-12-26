@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/messageloopio/messageloop/internal/stream"
+	"github.com/deeplooplabs/messageloop/internal/stream"
 )
 
 // TestRedisBroker_Epoch_SharedAcrossNodes verifies that brokers connected to

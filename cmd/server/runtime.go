@@ -7,11 +7,11 @@ import (
 
 	"github.com/lynxland/lynx"
 
-	"github.com/messageloopio/messageloop/internal/config"
-	proxyproxy "github.com/messageloopio/messageloop/internal/proxy"
-	"github.com/messageloopio/messageloop/internal/runtime"
-	"github.com/messageloopio/messageloop/internal/serverapi"
-	"github.com/messageloopio/messageloop/pkg/transport/grpc"
+	"github.com/deeplooplabs/messageloop/internal/config"
+	proxyproxy "github.com/deeplooplabs/messageloop/internal/proxy"
+	"github.com/deeplooplabs/messageloop/internal/runtime"
+	"github.com/deeplooplabs/messageloop/internal/serverapi"
+	"github.com/deeplooplabs/messageloop/pkg/transport/grpc"
 )
 
 type preparedGRPCServers struct {

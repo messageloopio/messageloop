@@ -1,11 +1,11 @@
-module github.com/messageloopio/messageloop/sdks/go
+module github.com/deeplooplabs/messageloop/sdks/go
 
 go 1.26.5
 
 require (
+	github.com/deeplooplabs/messageloop/protocol v1.0.0-rc.3
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
-	github.com/messageloopio/messageloop/protocol v1.0.0-rc.2
 	github.com/quic-go/quic-go v0.65.0
 	github.com/xtaci/kcp-go/v5 v5.7.7
 	google.golang.org/grpc v1.85.0
@@ -29,4 +29,4 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260911204522-f61a6ca850bd // indirect
 )
 
-replace github.com/messageloopio/messageloop/protocol => ./../../protocol
+replace github.com/deeplooplabs/messageloop/protocol => ./../../protocol

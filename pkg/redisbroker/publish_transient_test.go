@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/messageloopio/messageloop/internal/stream"
+	"github.com/deeplooplabs/messageloop/internal/stream"
 )
 
 // TestRedisBroker_PublishTransientSkipsHistory verifies P2-19: transient

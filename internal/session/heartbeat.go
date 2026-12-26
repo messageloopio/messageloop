@@ -5,7 +5,7 @@ import (
 	"math/rand"
 	"time"
 
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
 )
 
 // HeartbeatConfig contains parsed heartbeat configuration durations.

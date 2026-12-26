@@ -7,9 +7,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/messageloopio/messageloop/internal/authz"
-	"github.com/messageloopio/messageloop/pkg/topics"
-	serverv2 "github.com/messageloopio/messageloop/protocol/genproto/messageloop/server/v2"
+	"github.com/deeplooplabs/messageloop/internal/authz"
+	"github.com/deeplooplabs/messageloop/pkg/topics"
+	serverv2 "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/server/v2"
 )
 
 // The Server API scope layer (design §2.4, mechanism gaps G1/G4/G6): the single

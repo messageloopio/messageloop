@@ -1,6 +1,6 @@
 # MessageLoop Go SDK
 
-MessageLoop 的官方 Go 客户端 SDK，独立 Go module（`github.com/messageloopio/messageloop/sdks/go`），支持 WebSocket、gRPC 与 QUIC 三种传输、代理（proxy）后端支持。
+MessageLoop 的官方 Go 客户端 SDK，独立 Go module（`github.com/deeplooplabs/messageloop/sdks/go`），支持 WebSocket、gRPC 与 QUIC 三种传输、代理（proxy）后端支持。
 
 - 详细使用指南见 `docs/developer/07-sdk-go.md`（仓库文档）。
 - 旧 CloudEvents 写法纠正见 `MIGRATION_GUIDE.md`。
@@ -8,13 +8,13 @@ MessageLoop 的官方 Go 客户端 SDK，独立 Go module（`github.com/messagel
 ## 安装
 
 ```bash
-go get github.com/messageloopio/messageloop/sdks/go
+go get github.com/deeplooplabs/messageloop/sdks/go
 ```
 
 ## 快速开始
 
 ```go
-import messageloopgo "github.com/messageloopio/messageloop/sdks/go"
+import messageloopgo "github.com/deeplooplabs/messageloop/sdks/go"
 
 client, err := messageloopgo.Dial("ws://localhost:9080/ws", messageloopgo.WithClientID("app-1"))
 // 或 messageloopgo.DialGRPC("localhost:9090", ...)（TLS：加 messageloopgo.WithTLS() 或 WithTLSConfig(...)）

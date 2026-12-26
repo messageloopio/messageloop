@@ -12,9 +12,9 @@ import (
 
 	"google.golang.org/protobuf/types/known/structpb"
 
-	sharedv2 "github.com/messageloopio/messageloop/protocol/genproto/messageloop/shared/v2"
+	sharedv2 "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/shared/v2"
 
-	"github.com/messageloopio/messageloop/internal/occupancy"
+	"github.com/deeplooplabs/messageloop/internal/occupancy"
 )
 
 // ErrFencedPublishUnsupported is returned when a session-scoped publish asks

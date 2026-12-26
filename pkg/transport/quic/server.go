@@ -12,7 +12,7 @@ import (
 	"github.com/lynxland/x/log"
 	"github.com/quic-go/quic-go"
 
-	"github.com/messageloopio/messageloop/internal/runtime"
+	"github.com/deeplooplabs/messageloop/internal/runtime"
 )
 
 // Options configures the QUIC client listener.

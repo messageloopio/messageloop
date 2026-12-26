@@ -12,7 +12,7 @@ import (
 
 	"github.com/lynxland/x/log"
 
-	proxypb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/proxy/v2"
+	proxypb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/proxy/v2"
 )
 
 // GRPCProxy implements Proxy using gRPC transport.

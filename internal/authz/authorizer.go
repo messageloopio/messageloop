@@ -10,9 +10,9 @@ import (
 	"strings"
 	"sync"
 
-	channelpkg "github.com/messageloopio/messageloop/internal/channel"
-	"github.com/messageloopio/messageloop/internal/config"
-	"github.com/messageloopio/messageloop/pkg/topics"
+	channelpkg "github.com/deeplooplabs/messageloop/internal/channel"
+	"github.com/deeplooplabs/messageloop/internal/config"
+	"github.com/deeplooplabs/messageloop/pkg/topics"
 )
 
 // Action is the authorized operation. SubscribePattern takes a subscription

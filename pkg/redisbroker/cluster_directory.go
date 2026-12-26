@@ -10,8 +10,8 @@ import (
 	"github.com/lynxland/x/log"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/messageloopio/messageloop/internal/cluster"
-	"github.com/messageloopio/messageloop/internal/config"
+	"github.com/deeplooplabs/messageloop/internal/cluster"
+	"github.com/deeplooplabs/messageloop/internal/config"
 )
 
 type redisSessionDirectory struct {

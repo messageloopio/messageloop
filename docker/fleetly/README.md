@@ -59,7 +59,7 @@ fleetly routes create --project $P --host ml-api.dev.fleetly.run --app $A --proc
 
 ## 4. 镜像纪律
 
-钉 sha tag：`ghcr.io/messageloopio/{messageloop,mlbridge}:sha-<short>`；
+钉 sha tag：`ghcr.io/deeplooplabs/{messageloop,mlbridge}:sha-<short>`；
 升级 = 改 tag 重部署；两镜像**成对升级**（桥与内核共享 proxy 协议契约）。
 
 ## 5. 文件清单

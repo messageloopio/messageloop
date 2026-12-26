@@ -1,10 +1,10 @@
-module github.com/messageloopio/messageloop/_examples/chatroom
+module github.com/deeplooplabs/messageloop/_examples/chatroom
 
 go 1.26.5
 
 require (
-	github.com/messageloopio/messageloop/protocol v1.0.0-rc.2
-	github.com/messageloopio/messageloop/sdks/go v0.0.0
+	github.com/deeplooplabs/messageloop/protocol v1.0.0-rc.3
+	github.com/deeplooplabs/messageloop/sdks/go v0.0.0
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
 )
@@ -29,6 +29,6 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260911204522-f61a6ca850bd // indirect
 )
 
-replace github.com/messageloopio/messageloop/sdks/go => ../../sdks/go
+replace github.com/deeplooplabs/messageloop/sdks/go => ../../sdks/go
 
-replace github.com/messageloopio/messageloop/protocol => ../../protocol
+replace github.com/deeplooplabs/messageloop/protocol => ../../protocol

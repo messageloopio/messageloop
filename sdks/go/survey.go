@@ -3,7 +3,7 @@ package messageloopgo
 import (
 	"fmt"
 
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
 )
 
 // SurveyAnswer is one answered result of a client-initiated Survey.

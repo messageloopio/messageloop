@@ -206,7 +206,7 @@ registry.enabled 时,messageloop 在 admin HTTP listener(`server.http.addr`)上�
 `protocol` 模块的 `registrant` 包是注册目录 API 的官方 Go 客户端——**纯标准库**,后端服务为 proxyserver 已依赖 protocol,注册这半边零新增依赖:
 
 ```go
-import "github.com/messageloopio/messageloop/protocol/registrant"
+import "github.com/deeplooplabs/messageloop/protocol/registrant"
 
 reg, err := registrant.Register(ctx, registrant.Options{
     ServerURL: "http://messageloop-admin:8080", // server.http.addr(admin listener)
@@ -256,7 +256,7 @@ service 型后端的专属指标(`messageloop_proxy_service_*`,按 `service` 标
 
 ## 实现 Proxy 后端（protocol/proxyserver）
 
-Go 后端不必从零实现 `messageloop.proxy.v2.ProxyService` 的 9 个方法:`protocol` 模块（依赖 `go get github.com/messageloopio/messageloop/protocol`）提供 `protocol/proxyserver` 基础框架——按能力实现接口，装配进 `proxyserver.New`，剩下的载荷转换、错误映射、id 回显、panic 兜底和未配置能力的 `Unimplemented` 应答都由框架承担：
+Go 后端不必从零实现 `messageloop.proxy.v2.ProxyService` 的 9 个方法:`protocol` 模块（依赖 `go get github.com/deeplooplabs/messageloop/protocol`）提供 `protocol/proxyserver` 基础框架——按能力实现接口，装配进 `proxyserver.New`，剩下的载荷转换、错误映射、id 回显、panic 兜底和未配置能力的 `Unimplemented` 应答都由框架承担：
 
 ```go
 mux := proxyserver.NewRPCMux()

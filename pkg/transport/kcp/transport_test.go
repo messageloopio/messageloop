@@ -10,8 +10,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/messageloopio/messageloop/internal/wire"
-	"github.com/messageloopio/messageloop/protocol"
+	"github.com/deeplooplabs/messageloop/internal/wire"
+	"github.com/deeplooplabs/messageloop/protocol"
 )
 
 type blockingWriteConn struct {

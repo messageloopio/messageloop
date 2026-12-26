@@ -8,7 +8,7 @@ import (
 	"context"
 	"errors"
 
-	clientpb "github.com/messageloopio/messageloop/protocol/genproto/messageloop/client/v2"
+	clientpb "github.com/deeplooplabs/messageloop/protocol/genproto/messageloop/client/v2"
 )
 
 // OccupancyEvent is the LiveBus payload for join/leave. Gen is node-to-node
